@@ -41,8 +41,15 @@ public enum ZipWriter {
         let minute = comps.minute ?? 0
         let second = comps.second ?? 0
 
-        let dosTime = UInt16(((hour & 0x1F) << 11) | ((minute & 0x3F) << 5) | ((second >> 1) & 0x1F))
-        let dosDate = UInt16((((year - 1980) & 0x7F) << 9) | ((month & 0x0F) << 5) | (day & 0x1F))
+        let hBits = UInt16(hour & 0x1F) << 11
+        let mBits = UInt16(minute & 0x3F) << 5
+        let sBits = UInt16((second >> 1) & 0x1F)
+        let dosTime: UInt16 = hBits | mBits | sBits
+
+        let yBits = UInt16((year - 1980) & 0x7F) << 9
+        let moBits = UInt16(month & 0x0F) << 5
+        let dBits = UInt16(day & 0x1F)
+        let dosDate: UInt16 = yBits | moBits | dBits
         return (dosTime, dosDate)
     }
 
