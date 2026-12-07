@@ -47,6 +47,7 @@ public struct InfiniteExamCanvasView: UIViewRepresentable {
     public let showAIReviewOverlay: Bool
     public let focusCanvasRect: CGRect?
     public let focusTrigger: Int
+    public let targetStageWidth: CGFloat
     public let onSelectFloatRect: (CGRect) -> Void
     public let onSelectAIAnnotateRect: (CGRect) -> Void
     public let onTapAnnotationPin: (String) -> Void
@@ -67,6 +68,7 @@ public struct InfiniteExamCanvasView: UIViewRepresentable {
         showAIReviewOverlay: Bool = false,
         focusCanvasRect: CGRect? = nil,
         focusTrigger: Int = 0,
+        targetStageWidth: CGFloat = 0,
         onSelectFloatRect: @escaping (CGRect) -> Void,
         onSelectAIAnnotateRect: @escaping (CGRect) -> Void = { _ in },
         onTapAnnotationPin: @escaping (String) -> Void = { _ in },
@@ -86,6 +88,7 @@ public struct InfiniteExamCanvasView: UIViewRepresentable {
         self.showAIReviewOverlay = showAIReviewOverlay
         self.focusCanvasRect = focusCanvasRect
         self.focusTrigger = focusTrigger
+        self.targetStageWidth = targetStageWidth
         self.onSelectFloatRect = onSelectFloatRect
         self.onSelectAIAnnotateRect = onSelectAIAnnotateRect
         self.onTapAnnotationPin = onTapAnnotationPin
@@ -197,10 +200,16 @@ public struct InfiniteExamCanvasView: UIViewRepresentable {
         }
         if coord.lastFocusTrigger != focusTrigger {
             coord.lastFocusTrigger = focusTrigger
+            coord.lastTargetStageWidth = targetStageWidth
             if let rect = focusCanvasRect {
                 DispatchQueue.main.async {
                     coord.scrollToCanvasRect(rect, animated: true, store: store)
                 }
+            }
+        } else if targetStageWidth > 50, abs(targetStageWidth - coord.lastTargetStageWidth) > 24 {
+            coord.lastTargetStageWidth = targetStageWidth
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
+                coord.fitPaper(animated: true, store: store, overrideWidth: targetStageWidth)
             }
         }
     }
@@ -233,6 +242,7 @@ public struct InfiniteExamCanvasView: UIViewRepresentable {
         var lastFitTrigger: Int = 0
         var lastZoomAdjustTrigger: Int = 0
         var lastFocusTrigger: Int = 0
+        var lastTargetStageWidth: CGFloat = 0
         var currentTheme: AppAppearanceTheme = .light
 
         private var loadedPaperHash: String?
@@ -463,15 +473,18 @@ public struct InfiniteExamCanvasView: UIViewRepresentable {
             pkCanvasView.drawing = PKDrawing(strokes: rebuilt)
         }
 
-        func fitPaper(animated: Bool, store: SessionStore) {
-            guard let scrollView, scrollView.bounds.width > 50 else { return }
+        func fitPaper(animated: Bool, store: SessionStore, overrideWidth: CGFloat? = nil) {
+            guard let scrollView else { return }
+            let effW = Double(overrideWidth ?? (parent.targetStageWidth > 50 ? parent.targetStageWidth : scrollView.bounds.width))
+            guard effW > 50 else { return }
+            lastTargetStageWidth = CGFloat(effW)
             let bounds = CanvasCoords.getPaperBounds(layoutMap: store.layoutMap)
-            let fitScale = CanvasCoords.clampZoom((Double(scrollView.bounds.width) - 44.0) / bounds.width)
+            let fitScale = CanvasCoords.clampZoom((effW - 44.0) / bounds.width)
             let clampedScale = min(1.35, max(CanvasConstants.minZoom, fitScale))
             scrollView.setZoomScale(CGFloat(clampedScale), animated: animated)
 
-            let offsetX = bounds.minX * clampedScale - max(22.0, (Double(scrollView.bounds.width) - bounds.width * clampedScale) / 2.0)
-            let maxOffX = max(0.0, Double(scrollView.contentSize.width) - Double(scrollView.bounds.width))
+            let offsetX = bounds.minX * clampedScale - max(22.0, (effW - bounds.width * clampedScale) / 2.0)
+            let maxOffX = max(0.0, Double(scrollView.contentSize.width) - effW)
             let targetOffset = CGPoint(
                 x: max(0.0, min(maxOffX, offsetX)),
                 y: max(0.0, bounds.minY * clampedScale - 16.0)
@@ -514,18 +527,21 @@ public struct InfiniteExamCanvasView: UIViewRepresentable {
         }
 
         func scrollToCanvasRect(_ rect: CGRect, animated: Bool, store: SessionStore) {
-            guard let scrollView, scrollView.bounds.width > 40 else { return }
+            guard let scrollView else { return }
+            let effW = parent.targetStageWidth > 50 ? Double(parent.targetStageWidth) : Double(scrollView.bounds.width)
+            let effH = Double(max(200, scrollView.bounds.height))
+            guard effW > 40 else { return }
             let bounds = CanvasCoords.getPaperBounds(layoutMap: store.layoutMap)
             var zoom = max(0.35, scrollView.zoomScale)
-            let fitZoom = CGFloat(CanvasCoords.clampZoom((Double(scrollView.bounds.width) - 36.0) / bounds.width))
-            if bounds.width * Double(zoom) > Double(scrollView.bounds.width) - 16.0 {
+            let fitZoom = CGFloat(CanvasCoords.clampZoom((effW - 36.0) / bounds.width))
+            if bounds.width * Double(zoom) > effW - 16.0 {
                 zoom = fitZoom
                 scrollView.setZoomScale(zoom, animated: animated)
             }
-            let targetX = max(0, bounds.minX * Double(zoom) - max(18.0, (Double(scrollView.bounds.width) - bounds.width * Double(zoom)) / 2.0))
-            let targetY = max(0, Double(rect.midY) * Double(zoom) - Double(scrollView.bounds.height) * 0.42)
-            let maxX = max(0, Double(scrollView.contentSize.width) - Double(scrollView.bounds.width))
-            let maxY = max(0, Double(scrollView.contentSize.height) - Double(scrollView.bounds.height))
+            let targetX = max(0, bounds.minX * Double(zoom) - max(18.0, (effW - bounds.width * Double(zoom)) / 2.0))
+            let targetY = max(0, Double(rect.midY) * Double(zoom) - effH * 0.44)
+            let maxX = max(0, Double(scrollView.contentSize.width) - effW)
+            let maxY = max(0, Double(scrollView.contentSize.height) - effH)
             scrollView.setContentOffset(
                 CGPoint(x: min(maxX, targetX), y: min(maxY, targetY)),
                 animated: animated

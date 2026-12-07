@@ -312,7 +312,7 @@ public struct InlineAIChatDrawerView: View {
                     .foregroundColor(palette.textSecondary)
             }
 
-            Text(turn.content)
+            markdownTextView(turn.content)
                 .font(.system(size: 12.5))
                 .foregroundColor(palette.textPrimary)
                 .textSelection(.enabled)
@@ -512,6 +512,20 @@ public struct InlineAIChatDrawerView: View {
                     Button("取消") { showPasteSheet = false }
                 }
             }
+        }
+    }
+
+    @ViewBuilder
+    private func markdownTextView(_ raw: String) -> some View {
+        if let attr = try? AttributedString(
+            markdown: raw,
+            options: AttributedString.MarkdownParsingOptions(
+                interpretedSyntax: .inlineOnlyPreservingWhitespace
+            )
+        ) {
+            Text(attr)
+        } else {
+            Text(raw)
         }
     }
 
