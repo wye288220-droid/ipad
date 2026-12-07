@@ -28,7 +28,9 @@ public struct ExamWorkspaceView: View {
     @ObservedObject public var themeSettings: ThemeSettings
 
     @StateObject private var reportStore = AIReportStore()
+    @StateObject private var memoryStore = LearningMemoryStore()
     @State private var uiScalePreset: UIScalePreset = UIScalePreset.loadSaved()
+    @State private var seamlessMerge: Bool = SeamlessMergeSettings.isEnabled()
     @State private var activeTool: WorkspaceTool = .fine
     @State private var boldColorHex: String = CanvasConstants.boldPaletteHex[0]
     @State private var pencilOnly: Bool = true
@@ -40,6 +42,15 @@ public struct ExamWorkspaceView: View {
     @State private var showSplitPane: Bool = false
     @State private var splitRatio: CGFloat = 0.42
     @State private var floatCards: [PinnedFloatCard] = []
+
+    @State private var showAIReviewOverlay: Bool = false
+    @State private var activeChatThreadId: String? = nil
+    @State private var isSendingInlineChat: Bool = false
+    @State private var inlineChatError: String? = nil
+    @State private var inlineChatToast: String? = nil
+    @State private var focusCanvasRect: CGRect? = nil
+    @State private var focusTrigger: Int = 0
+    @State private var aiReviewConfig: AIReviewConfig = AIReviewConfig.loadSaved()
 
     @State private var showTimerPopover: Bool = false
     @State private var showMorePopover: Bool = false
@@ -83,13 +94,50 @@ public struct ExamWorkspaceView: View {
 
             GeometryReader { geo in
                 let isLandscape = geo.size.width >= geo.size.height
-                ZStack(alignment: .topLeading) {
-                    if showSplitPane {
-                        splitLayout(stageSize: geo.size, isLandscape: isLandscape)
+                let activeThread = activeChatThreadId.flatMap { id in
+                    memoryStore.threads.first(where: { $0.id == id })
+                }
+                let drawerW: CGFloat = (activeThread != nil && isLandscape) ? min(460, max(350, (geo.size.width * 0.42).rounded())) : 0
+                let drawerH: CGFloat = (activeThread != nil && !isLandscape) ? min(440, max(280, (geo.size.height * 0.46).rounded())) : 0
+                let stageSize = CGSize(
+                    width: isLandscape ? max(280, geo.size.width - (activeThread != nil ? drawerW + 1 : 0)) : geo.size.width,
+                    height: isLandscape ? geo.size.height : max(240, geo.size.height - (activeThread != nil ? drawerH + 1 : 0))
+                )
+
+                Group {
+                    if isLandscape {
+                        HStack(spacing: 0) {
+                            canvasOrSplitStage(stageSize: stageSize, isLandscape: true)
+                                .frame(width: stageSize.width, height: stageSize.height)
+
+                            if let activeThread {
+                                Rectangle()
+                                    .fill(palette.border)
+                                    .frame(width: 1)
+
+                                inlineChatDrawer(activeThread: activeThread)
+                                    .frame(width: drawerW, height: geo.size.height)
+                                    .transition(.move(edge: .trailing))
+                            }
+                        }
                     } else {
-                        mainCanvasStage(stageSize: geo.size)
+                        VStack(spacing: 0) {
+                            canvasOrSplitStage(stageSize: stageSize, isLandscape: false)
+                                .frame(width: stageSize.width, height: stageSize.height)
+
+                            if let activeThread {
+                                Rectangle()
+                                    .fill(palette.border)
+                                    .frame(height: 1)
+
+                                inlineChatDrawer(activeThread: activeThread)
+                                    .frame(width: geo.size.width, height: drawerH)
+                                    .transition(.move(edge: .bottom))
+                            }
+                        }
                     }
                 }
+                .animation(.spring(response: 0.32, dampingFraction: 0.86), value: activeChatThreadId)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .clipped()
@@ -164,8 +212,15 @@ public struct ExamWorkspaceView: View {
                 }
             }
         }
-        .sheet(isPresented: $showAIReviewSheet) {
-            AIReviewSheetView(store: store, reportStore: reportStore, themeSettings: themeSettings)
+        .sheet(isPresented: $showAIReviewSheet, onDismiss: {
+            aiReviewConfig = AIReviewConfig.loadSaved()
+        }) {
+            AIReviewSheetView(
+                store: store,
+                reportStore: reportStore,
+                memoryStore: memoryStore,
+                themeSettings: themeSettings
+            )
         }
         .alert("发现未结束场次", isPresented: $showRecoveryAlert) {
             Button("丢弃并新建", role: .destructive) {
@@ -324,7 +379,55 @@ public struct ExamWorkspaceView: View {
         .overlay(Rectangle().frame(height: 1).foregroundColor(palette.border), alignment: .bottom)
     }
 
+    @ViewBuilder
+    private func inlineChatDrawer(activeThread: QuestionChatThread) -> some View {
+        InlineAIChatDrawerView(
+            thread: activeThread,
+            paperThreads: memoryStore.threadsForPaper(paperHash: store.paperHash),
+            config: aiReviewConfig,
+            palette: palette,
+            memoryEntryCount: memoryStore.ledger.count,
+            isSending: isSendingInlineChat,
+            errorText: inlineChatError,
+            toastText: inlineChatToast,
+            onSelectThread: { chosen in
+                focusThread(chosen)
+            },
+            onSendMessage: { msg in
+                sendInlineChatMessage(msg, thread: activeThread)
+            },
+            onSaveToMemory: {
+                saveThreadToMemory(activeThread)
+            },
+            onSharePromptPack: {
+                shareThreadForOfficialApp(activeThread)
+            },
+            onPasteReply: { replyText in
+                importReplyIntoThread(replyText, thread: activeThread)
+            },
+            onOpenSettings: {
+                showAIReviewSheet = true
+            },
+            onClose: {
+                withAnimation(.spring(response: 0.32, dampingFraction: 0.86)) {
+                    activeChatThreadId = nil
+                }
+            }
+        )
+    }
+
     // MARK: - 中间画布与分屏舞台
+    @ViewBuilder
+    private func canvasOrSplitStage(stageSize: CGSize, isLandscape: Bool) -> some View {
+        ZStack(alignment: .topLeading) {
+            if showSplitPane {
+                splitLayout(stageSize: stageSize, isLandscape: isLandscape)
+            } else {
+                mainCanvasStage(stageSize: stageSize)
+            }
+        }
+    }
+
     @ViewBuilder
     private func splitLayout(stageSize: CGSize, isLandscape: Bool) -> some View {
         if isLandscape {
@@ -383,7 +486,19 @@ public struct ExamWorkspaceView: View {
     }
 
     private func mainCanvasStage(stageSize: CGSize) -> some View {
-        ZStack(alignment: .topLeading) {
+        let paperThreads = memoryStore.threadsForPaper(paperHash: store.paperHash)
+        let pinItems: [CanvasAnnotationPinItem] = paperThreads.map { thr in
+            CanvasAnnotationPinItem(
+                id: thr.id,
+                label: thr.questionLabel,
+                badgeDetail: "\(thr.messages.count)",
+                canvasRect: thr.canvasRect.cgRect,
+                isSelected: thr.id == activeChatThreadId
+            )
+        }
+        let pauseItems = computePauseCapsulesForOverlay()
+
+        return ZStack(alignment: .topLeading) {
             InfiniteExamCanvasView(
                 store: store,
                 activeTool: activeTool,
@@ -394,6 +509,11 @@ public struct ExamWorkspaceView: View {
                 fitTrigger: fitTrigger,
                 zoomAdjustTrigger: zoomAdjustTrigger,
                 requestedZoom: requestedZoom,
+                annotationPins: pinItems,
+                pauseCapsules: pauseItems,
+                showAIReviewOverlay: showAIReviewOverlay,
+                focusCanvasRect: focusCanvasRect,
+                focusTrigger: focusTrigger,
                 onSelectFloatRect: { canvasRect in
                     let newCard = PinnedFloatCard(
                         canvasRect: canvasRect,
@@ -406,6 +526,14 @@ public struct ExamWorkspaceView: View {
                     floatCards.append(newCard)
                     activeTool = .fine
                     flashStatus("已钉住参考浮窗（可拖拽移动和缩放大小）")
+                },
+                onSelectAIAnnotateRect: { canvasRect in
+                    handleAIAnnotateSelection(canvasRect: canvasRect)
+                },
+                onTapAnnotationPin: { threadId in
+                    if let thr = memoryStore.threads.first(where: { $0.id == threadId }) {
+                        focusThread(thr)
+                    }
                 },
                 onStatusMessage: { msg in
                     flashStatus(msg)
@@ -671,142 +799,166 @@ public struct ExamWorkspaceView: View {
     }
 
     private var morePopoverContent: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            VStack(alignment: .leading, spacing: 6) {
-                Text("护眼主题（白天 / 米黄 / 黑夜）")
-                    .font(.system(size: 11.5, weight: .semibold))
-                    .foregroundColor(palette.textSecondary)
-                HStack(spacing: 6) {
-                    ForEach(AppAppearanceTheme.allCases) { item in
-                        Button {
-                            themeSettings.theme = item
-                        } label: {
-                            Text(item.label)
-                                .font(.system(size: 12, weight: .medium))
-                                .frame(maxWidth: .infinity)
-                                .padding(.vertical, 6)
-                                .foregroundColor(themeSettings.theme == item ? palette.activeFg : palette.textPrimary)
-                                .background(themeSettings.theme == item ? palette.activeBg : palette.muted)
-                                .cornerRadius(AppTheme.innerRadius)
+        ScrollView {
+            VStack(alignment: .leading, spacing: 10) {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("护眼主题（白天 / 米黄 / 黑夜）")
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .foregroundColor(palette.textSecondary)
+                    HStack(spacing: 6) {
+                        ForEach(AppAppearanceTheme.allCases) { item in
+                            Button {
+                                themeSettings.theme = item
+                            } label: {
+                                Text(item.label)
+                                    .font(.system(size: 12, weight: .medium))
+                                    .frame(maxWidth: .infinity)
+                                    .padding(.vertical, 6)
+                                    .foregroundColor(themeSettings.theme == item ? palette.activeFg : palette.textPrimary)
+                                    .background(themeSettings.theme == item ? palette.activeBg : palette.muted)
+                                    .cornerRadius(AppTheme.innerRadius)
+                            }
+                            .buttonStyle(.plain)
                         }
-                        .buttonStyle(.plain)
                     }
                 }
-            }
 
-            Divider()
+                Divider()
 
-            VStack(alignment: .leading, spacing: 6) {
-                Text("界面比例（极小 / 紧凑 / 标准）")
-                    .font(.system(size: 11.5, weight: .semibold))
-                    .foregroundColor(palette.textSecondary)
-                HStack(spacing: 6) {
-                    ForEach(UIScalePreset.allCases) { preset in
-                        Button {
-                            uiScalePreset = preset
-                            preset.save()
-                        } label: {
-                            Text(preset.label)
-                                .font(.system(size: 12, weight: .medium))
-                                .frame(maxWidth: .infinity)
-                                .padding(.vertical, 6)
-                                .foregroundColor(uiScalePreset == preset ? palette.activeFg : palette.textPrimary)
-                                .background(uiScalePreset == preset ? palette.activeBg : palette.muted)
-                                .cornerRadius(AppTheme.innerRadius)
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("界面比例（极小 / 紧凑 / 标准）")
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .foregroundColor(palette.textSecondary)
+                    HStack(spacing: 6) {
+                        ForEach(UIScalePreset.allCases) { preset in
+                            Button {
+                                uiScalePreset = preset
+                                preset.save()
+                            } label: {
+                                Text(preset.label)
+                                    .font(.system(size: 12, weight: .medium))
+                                    .frame(maxWidth: .infinity)
+                                    .padding(.vertical, 6)
+                                    .foregroundColor(uiScalePreset == preset ? palette.activeFg : palette.textPrimary)
+                                    .background(uiScalePreset == preset ? palette.activeBg : palette.muted)
+                                    .cornerRadius(AppTheme.innerRadius)
+                            }
+                            .buttonStyle(.plain)
                         }
-                        .buttonStyle(.plain)
                     }
                 }
-            }
 
-            Divider()
+                Divider()
 
-            HStack {
-                Text("画布缩放")
+                HStack {
+                    Text("画布缩放")
+                        .font(.system(size: 12.5))
+                        .foregroundColor(palette.textPrimary)
+                    Spacer()
+                    Button("-") {
+                        requestedZoom = CanvasCoords.clampZoom(viewport.zoom - 0.2)
+                        zoomAdjustTrigger += 1
+                    }
+                    .buttonStyle(.bordered)
+                    Button("\(Int((viewport.zoom * 100).rounded()))%") {
+                        requestedZoom = 1.0
+                        zoomAdjustTrigger += 1
+                    }
+                    .buttonStyle(.bordered)
+                    Button("+") {
+                        requestedZoom = CanvasCoords.clampZoom(viewport.zoom + 0.2)
+                        zoomAdjustTrigger += 1
+                    }
+                    .buttonStyle(.bordered)
+                }
+
+                Toggle("仅 Apple Pencil 写（笔指分离）", isOn: $pencilOnly)
                     .font(.system(size: 12.5))
                     .foregroundColor(palette.textPrimary)
-                Spacer()
-                Button("-") {
-                    requestedZoom = CanvasCoords.clampZoom(viewport.zoom - 0.2)
-                    zoomAdjustTrigger += 1
-                }
-                .buttonStyle(.bordered)
-                Button("\(Int((viewport.zoom * 100).rounded()))%") {
-                    requestedZoom = 1.0
-                    zoomAdjustTrigger += 1
-                }
-                .buttonStyle(.bordered)
-                Button("+") {
-                    requestedZoom = CanvasCoords.clampZoom(viewport.zoom + 0.2)
-                    zoomAdjustTrigger += 1
-                }
-                .buttonStyle(.bordered)
-            }
+                    .tint(palette.activeBg)
 
-            Toggle("仅 Apple Pencil 写（笔指分离）", isOn: $pencilOnly)
-                .font(.system(size: 12.5))
-                .foregroundColor(palette.textPrimary)
-                .tint(palette.activeBg)
-
-            Divider()
-
-            VStack(spacing: 6) {
-                Button {
-                    showMorePopover = false
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {
-                        showAIReviewSheet = true
+                Toggle("无缝融合成一整张纸", isOn: $seamlessMerge)
+                    .font(.system(size: 12.5))
+                    .foregroundColor(palette.textPrimary)
+                    .tint(palette.activeBg)
+                    .onChange(of: seamlessMerge) { _, newValue in
+                        SeamlessMergeSettings.setEnabled(newValue)
+                        reloadCurrentPaperSeamless(newValue)
                     }
-                } label: {
-                    HStack {
-                        Image(systemName: "sparkles")
-                            .font(.system(size: 13))
-                            .frame(width: 18)
-                        Text("AI 复盘与设置")
-                            .font(.system(size: 12.5, weight: .semibold))
-                        Spacer()
-                        Image(systemName: "chevron.right")
-                            .font(.system(size: 11))
+
+                Divider()
+
+                VStack(spacing: 6) {
+                    Button {
+                        showMorePopover = false
+                        activeTool = .aiAnnotate
+                        flashStatus("请在 PDF 上拖拽框选题目发起原位 AI 复盘")
+                    } label: {
+                        HStack {
+                            Image(systemName: "text.bubble")
+                                .font(.system(size: 13))
+                                .frame(width: 18)
+                            Text("在 PDF 上框选提问 / 批改")
+                                .font(.system(size: 12.5, weight: .semibold))
+                            Spacer()
+                            Image(systemName: "viewfinder")
+                                .font(.system(size: 11))
+                        }
+                        .foregroundColor(palette.activeFg)
+                        .padding(.vertical, 7)
+                        .padding(.horizontal, 8)
+                        .background(palette.activeBg)
+                        .cornerRadius(AppTheme.innerRadius)
                     }
-                    .foregroundColor(palette.activeFg)
-                    .padding(.vertical, 7)
-                    .padding(.horizontal, 8)
-                    .background(palette.activeBg)
-                    .cornerRadius(AppTheme.innerRadius)
-                }
-                .buttonStyle(.plain)
+                    .buttonStyle(.plain)
 
-                menuActionRow("可选答题卡 (1–135)", systemImage: "list.number") {
-                    showMorePopover = false
-                    showAnswerCardSheet = true
+                    Toggle("画布复盘叠加层", isOn: $showAIReviewOverlay)
+                        .font(.system(size: 12.5))
+                        .foregroundColor(palette.textPrimary)
+                        .tint(palette.activeBg)
+                        .padding(.vertical, 2)
+
+                    menuActionRow("AI 复盘工作台与设置", systemImage: "sparkles") {
+                        showMorePopover = false
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {
+                            showAIReviewSheet = true
+                        }
+                    }
+
+                    menuActionRow("可选答题卡 (1–135)", systemImage: "list.number") {
+                        showMorePopover = false
+                        showAnswerCardSheet = true
+                    }
+                    menuActionRow("导出完整 ZIP", systemImage: "archivebox") {
+                        showMorePopover = false
+                        exportCurrentZip()
+                    }
+                    menuActionRow("导出 events.jsonl", systemImage: "doc.plaintext") {
+                        showMorePopover = false
+                        exportCurrentJsonl()
+                    }
+                    menuActionRow("加载内置模拟卷", systemImage: "doc.text") {
+                        showMorePopover = false
+                        loadBuiltInMockPaper()
+                    }
+                    menuActionRow("清除恢复缓存", systemImage: "trash", isDestructive: true) {
+                        try? store.persistence.clearSnapshot()
+                        showMorePopover = false
+                        flashStatus("已清除未完成场次恢复缓存")
+                    }
                 }
-                menuActionRow("导出完整 ZIP", systemImage: "archivebox") {
-                    showMorePopover = false
-                    exportCurrentZip()
-                }
-                menuActionRow("导出 events.jsonl", systemImage: "doc.plaintext") {
-                    showMorePopover = false
-                    exportCurrentJsonl()
-                }
-                menuActionRow("加载内置模拟卷", systemImage: "doc.text") {
-                    showMorePopover = false
-                    loadBuiltInMockPaper()
-                }
-                menuActionRow("清除恢复缓存", systemImage: "trash", isDestructive: true) {
-                    try? store.persistence.clearSnapshot()
-                    showMorePopover = false
-                    flashStatus("已清除未完成场次恢复缓存")
-                }
+
+                Divider()
+
+                Text(String(format: "视口缩放 %.2fx · 事件 %d 条 · 激活笔迹 %d", viewport.zoom, store.events.count, store.state.activeStrokes.count))
+                    .font(.system(size: 11))
+                    .monospacedDigit()
+                    .foregroundColor(palette.textSecondary)
             }
-
-            Divider()
-
-            Text(String(format: "视口缩放 %.2fx · 事件 %d 条 · 激活笔迹 %d", viewport.zoom, store.events.count, store.state.activeStrokes.count))
-                .font(.system(size: 11))
-                .monospacedDigit()
-                .foregroundColor(palette.textSecondary)
+            .padding(14)
         }
-        .padding(14)
-        .frame(width: 280)
+        .frame(width: 290)
+        .frame(maxHeight: 540)
         .background(palette.surface)
     }
 
@@ -978,7 +1130,7 @@ public struct ExamWorkspaceView: View {
 
     private func loadBuiltInMockPaper() {
         let data = MockExamPDFGenerator.generateMockPaperData()
-        guard let loaded = PDFStripRenderer.loadPaper(pdfData: data, title: "模拟行测样卷.pdf") else { return }
+        guard let loaded = PDFStripRenderer.loadPaper(pdfData: data, title: "模拟行测样卷.pdf", seamless: seamlessMerge) else { return }
         _ = try? library.importPaper(pdfData: data, title: loaded.paperTitle, pageCount: loaded.slices.count)
         store.setPaper(
             paperHash: loaded.paperHash,
@@ -987,13 +1139,14 @@ public struct ExamWorkspaceView: View {
             questionIds: (1...5).map { String(format: "q%03d", $0) },
             loadedPDF: loaded
         )
+        seedDemoMemoryIfUITesting(loaded: loaded)
         fitTrigger += 1
         flashStatus("已加载内置模拟行测样卷（3 页，可直接落笔开考）")
     }
 
     private func loadStoredPaper(_ record: PaperRecord, forceNewSession: Bool) {
         guard let pdfData = library.loadPaperData(paperHash: record.paperHash),
-              let loaded = PDFStripRenderer.loadPaper(pdfData: pdfData, title: record.paperTitle, paperHash: record.paperHash) else {
+              let loaded = PDFStripRenderer.loadPaper(pdfData: pdfData, title: record.paperTitle, paperHash: record.paperHash, seamless: seamlessMerge) else {
             flashStatus("无法读取本地 PDF：\(record.paperTitle)")
             return
         }
@@ -1008,8 +1161,27 @@ public struct ExamWorkspaceView: View {
                 loadedPDF: loaded
             )
         }
+        seedDemoMemoryIfUITesting(loaded: loaded)
         fitTrigger += 1
         flashStatus("已打开试卷：\(record.paperTitle)")
+    }
+
+    private func reloadCurrentPaperSeamless(_ enabled: Bool) {
+        guard let existing = store.loadedPDF,
+              let reloaded = PDFStripRenderer.loadPaper(
+                pdfData: existing.pdfData,
+                title: existing.paperTitle,
+                paperHash: existing.paperHash,
+                seamless: enabled
+              ) else { return }
+        store.setPaper(
+            paperHash: reloaded.paperHash,
+            paperTitle: reloaded.paperTitle,
+            layoutMap: reloaded.layoutMap,
+            loadedPDF: reloaded
+        )
+        fitTrigger += 1
+        flashStatus(enabled ? "已开启无缝去页码长纸模式" : "已恢复原页边距分段视图")
     }
 
     private func resetStoreForNewPaper(loaded: LoadedPDFPaper) {
@@ -1037,7 +1209,8 @@ public struct ExamWorkspaceView: View {
             loaded = PDFStripRenderer.loadPaper(
                 pdfData: pdfData,
                 title: snap.session.paperTitle ?? "已保存试卷.pdf",
-                paperHash: hash
+                paperHash: hash,
+                seamless: seamlessMerge
             )
         }
         saveCurrentSessionToLibrary()
@@ -1062,7 +1235,7 @@ public struct ExamWorkspaceView: View {
             return
         }
         let title = url.lastPathComponent
-        guard let loaded = PDFStripRenderer.loadPaper(pdfData: data, title: title) else {
+        guard let loaded = PDFStripRenderer.loadPaper(pdfData: data, title: title, seamless: seamlessMerge) else {
             flashStatus("PDF 解析失败，请确认文件未加密损坏")
             return
         }
@@ -1165,6 +1338,274 @@ public struct ExamWorkspaceView: View {
                     showStatusPill = false
                 }
             }
+        }
+    }
+
+    // MARK: - 原位画布 AI 批注与跨 AI 对话联动
+    private func computePauseCapsulesForOverlay() -> [CanvasPauseCapsuleItem] {
+        guard showAIReviewOverlay else { return [] }
+        let summary = ExamAnalyticsEngine.analyze(
+            sessionId: store.sessionId,
+            paperTitle: store.paperTitle,
+            mode: store.mode,
+            events: store.events,
+            layoutMap: store.layoutMap,
+            strokeStyles: store.strokeStyles,
+            questionIds: store.questionIds,
+            pauseThresholdSec: aiReviewConfig.pauseThresholdSec
+        )
+        return summary.longPauses.compactMap { pause in
+            guard let match = summary.strokesInScope.first(where: { $0.eventId == pause.eventId }),
+                  let firstPt = match.samples.first else {
+                return nil
+            }
+            let sec = Int((Double(pause.durationMs) / 1000.0).rounded())
+            return CanvasPauseCapsuleItem(
+                id: pause.id,
+                text: "⏸ 停笔\(sec)s",
+                canvasPoint: CGPoint(x: firstPt.x, y: firstPt.y)
+            )
+        }
+    }
+
+    private func focusThread(_ thread: QuestionChatThread) {
+        inlineChatError = nil
+        inlineChatToast = nil
+        focusCanvasRect = thread.canvasRect.cgRect
+        focusTrigger += 1
+        withAnimation(.spring(response: 0.32, dampingFraction: 0.86)) {
+            activeChatThreadId = thread.id
+        }
+    }
+
+    private func handleAIAnnotateSelection(canvasRect: CGRect) {
+        activeTool = .fine
+        aiReviewConfig = AIReviewConfig.loadSaved()
+        let pHash = store.paperHash ?? store.loadedPDF?.paperHash ?? "default_paper"
+        let pTitle = store.paperTitle ?? store.loadedPDF?.paperTitle ?? "模拟行测样卷.pdf"
+
+        let summary = ExamAnalyticsEngine.analyze(
+            sessionId: store.sessionId,
+            paperTitle: pTitle,
+            mode: store.mode,
+            events: store.events,
+            layoutMap: store.layoutMap,
+            strokeStyles: store.strokeStyles,
+            questionIds: store.questionIds,
+            pauseThresholdSec: aiReviewConfig.pauseThresholdSec
+        )
+        let expanded = canvasRect.insetBy(dx: -24, dy: -20)
+        let localStrokes = summary.strokesInScope.filter { st in
+            !st.isUndone && st.samples.contains { expanded.contains(CGPoint(x: $0.x, y: $0.y)) }
+        }
+        let activeCount = localStrokes.filter { !$0.isErased }.count
+        let erasedCount = localStrokes.filter { $0.isErased }.count
+        let hotspotCount = summary.eraseHotspots.filter { $0.cgRect.intersects(expanded) }.count
+
+        let quickDiag = "端侧原位扫描：框选区含有效笔迹 \(activeCount) 笔、擦除 \(erasedCount) 笔、热区 \(hotspotCount) 处。已加载跨 AI 长期记忆档案（\(memoryStore.ledger.count) 条），可直接点下方发送追问。"
+        let thread = memoryStore.createOrFocusThread(
+            paperHash: pHash,
+            paperTitle: pTitle,
+            questionLabel: nil,
+            canvasRect: canvasRect,
+            initialMessage: nil
+        )
+        var targetThread = thread
+        if targetThread.messages.isEmpty {
+            targetThread = (try? memoryStore.appendTurn(
+                threadId: thread.id,
+                role: .system,
+                content: quickDiag,
+                channelLabel: "端侧原位扫描",
+                modelLabel: "ExamAnalyticsEngine"
+            )) ?? thread
+        }
+        focusThread(targetThread)
+        flashStatus("已锁定 \(targetThread.questionLabel)，侧边 AI 对话抽屉已展开")
+    }
+
+    private func sendInlineChatMessage(_ text: String, thread: QuestionChatThread) {
+        aiReviewConfig = AIReviewConfig.loadSaved()
+        let channelLabel = aiReviewConfig.preferredMode.shortLabel
+        let modelLabel: String
+        switch aiReviewConfig.preferredMode {
+        case .cliGateway: modelLabel = aiReviewConfig.cliBackend.label
+        case .apiDirect: modelLabel = aiReviewConfig.model
+        case .subscriptionShare: modelLabel = "官方 App"
+        }
+
+        let updatedThread = (try? memoryStore.appendTurn(
+            threadId: thread.id,
+            role: .user,
+            content: text,
+            channelLabel: channelLabel,
+            modelLabel: modelLabel
+        )) ?? thread
+
+        let summary = ExamAnalyticsEngine.analyze(
+            sessionId: store.sessionId,
+            paperTitle: store.paperTitle,
+            mode: store.mode,
+            events: store.events,
+            layoutMap: store.layoutMap,
+            strokeStyles: store.strokeStyles,
+            questionIds: store.questionIds,
+            pauseThresholdSec: aiReviewConfig.pauseThresholdSec
+        )
+        let overlayImages: [Data]
+        if let regionPage = StrokeOverlayRenderer.renderRegionOverlay(
+            paper: store.loadedPDF,
+            canvasRect: updatedThread.canvasRect.cgRect,
+            summary: summary,
+            questionLabel: updatedThread.questionLabel
+        ) {
+            overlayImages = [regionPage.jpegData]
+        } else {
+            overlayImages = []
+        }
+        let memoryCtx = memoryStore.buildCrossAIContext(for: updatedThread)
+
+        isSendingInlineChat = true
+        inlineChatError = nil
+        inlineChatToast = nil
+        let service = AIReviewService()
+        let cfg = aiReviewConfig
+
+        Task { @MainActor in
+            do {
+                let reply = try await service.sendChatTurn(
+                    config: cfg,
+                    thread: updatedThread,
+                    userMessage: text,
+                    overlayImages: overlayImages,
+                    memoryContext: memoryCtx
+                )
+                _ = try? memoryStore.appendTurn(
+                    threadId: updatedThread.id,
+                    role: .assistant,
+                    content: reply,
+                    channelLabel: channelLabel,
+                    modelLabel: modelLabel
+                )
+            } catch {
+                inlineChatError = error.localizedDescription
+            }
+            isSendingInlineChat = false
+        }
+    }
+
+    private func saveThreadToMemory(_ thread: QuestionChatThread) {
+        let lastAssistant = thread.messages.last(where: { $0.role == .assistant })?.content
+            ?? thread.messages.last?.content
+            ?? "原位框选题目行为分析待巩固"
+        let summary = ExamAnalyticsEngine.analyze(
+            sessionId: store.sessionId,
+            paperTitle: store.paperTitle,
+            mode: store.mode,
+            events: store.events,
+            layoutMap: store.layoutMap,
+            strokeStyles: store.strokeStyles,
+            questionIds: store.questionIds
+        )
+        let durationSec = max(15, Int((Double(summary.totalDurationMs) / 1000.0).rounded()))
+        let entry = MistakeLedgerEntry(
+            paperHash: thread.paperHash,
+            paperTitle: thread.paperTitle,
+            questionLabel: thread.questionLabel,
+            moduleTag: "资料分析/数量",
+            errorTags: ["计算截位偏差", "停笔卡点"],
+            durationSec: durationSec,
+            pauseCount: summary.longPauses.count,
+            eraseCount: summary.erasedStrokeCount,
+            summary: String(lastAssistant.replacingOccurrences(of: "\n", with: " ").prefix(90)),
+            takeaway: "优先判别选项量级与截位精度，连续卡顿 >30s 先标疑跳过。"
+        )
+        try? memoryStore.addLedgerEntry(entry)
+        inlineChatToast = "已沉淀至错因台账并更新跨 AI 长期记忆档案"
+    }
+
+    private func shareThreadForOfficialApp(_ thread: QuestionChatThread) {
+        let ctx = memoryStore.buildCrossAIContext(for: thread)
+        let text = "\(ctx)\n\n请针对《\(thread.paperTitle)》的「\(thread.questionLabel)」继续分析我的演算过程与提速方案。"
+        UIPasteboard.general.string = text
+        inlineChatToast = "已复制题目背景与跨 AI 记忆，可直接在 ChatGPT / Gemini 粘贴提问"
+    }
+
+    private func importReplyIntoThread(_ reply: String, thread: QuestionChatThread) {
+        _ = try? memoryStore.appendTurn(
+            threadId: thread.id,
+            role: .assistant,
+            content: reply,
+            channelLabel: "官方 App",
+            modelLabel: "订阅粘贴导入"
+        )
+        inlineChatToast = "已将官方 App 回复保存至当前题目对话"
+    }
+
+    private func seedDemoMemoryIfUITesting(loaded: LoadedPDFPaper) {
+        guard ProcessInfo.processInfo.arguments.contains("-UITestV13SeedDemo") else { return }
+        if memoryStore.ledger.isEmpty {
+            try? memoryStore.saveUserCustomNotes("1. 资料分析比重差先看方向再算数值，首位接近才精算。\n2. 工程问题优先设工作总量为最小公倍数，少列复杂分数。")
+            try? memoryStore.addLedgerEntry(MistakeLedgerEntry(
+                paperHash: loaded.paperHash,
+                paperTitle: loaded.paperTitle,
+                questionLabel: "第 1 题（高技术比重差）",
+                moduleTag: "资料分析",
+                errorTags: ["方向看反", "估算过粗"],
+                durationSec: 68,
+                pauseCount: 1,
+                eraseCount: 2,
+                summary: "两期比重差把上年 15.7% 与 2025 年 16.4% 方向弄反（2024 vs 2025）。",
+                takeaway: "审题先圈「与…相比」，2024 相对 2025 为下降 0.7 个百分点（选 B）。"
+            ))
+            try? memoryStore.addLedgerEntry(MistakeLedgerEntry(
+                paperHash: loaded.paperHash,
+                paperTitle: loaded.paperTitle,
+                questionLabel: "第 2 题（基期与增长率估算）",
+                moduleTag: "资料分析",
+                errorTags: ["估算截位偏大"],
+                durationSec: 52,
+                pauseCount: 0,
+                eraseCount: 1,
+                summary: "16.84 × (1 + 11.2%) 错按 16.84 × 1.15 心算导致落入 19.4。",
+                takeaway: "11.2% 拆为 10% + 1.2%，16.84 + 1.68 + 0.20 = 18.72，秒选 B。"
+            ))
+        }
+        if memoryStore.threadsForPaper(paperHash: loaded.paperHash).isEmpty {
+            let demoRect = CGRect(x: 600, y: 492, width: 794, height: 175)
+            let t = memoryStore.createOrFocusThread(
+                paperHash: loaded.paperHash,
+                paperTitle: loaded.paperTitle,
+                questionLabel: "第 1 题 · 比重差",
+                canvasRect: demoRect
+            )
+            _ = try? memoryStore.appendTurn(
+                threadId: t.id,
+                role: .user,
+                content: "这道题我反复涂改了两次，为什么总是把上升/下降选反？",
+                channelLabel: "CLI 网关",
+                modelLabel: "codex"
+            )
+            _ = try? memoryStore.appendTurn(
+                threadId: t.id,
+                role: .assistant,
+                content: "从你的蓝→红时序笔迹看，你最先算出 16.4 - 15.7 = 0.7 是完全正确的；但在框选选项时没有标注「2024 年比 2025 年」的时间基准，导致把上升/下降方向写反。\n\n快速防错法：在题干年份下画箭头 `24 → 25 (+0.7%)`，题问 2024 相对 2025 则逆箭头即 **下降 0.7 个百分点（B）**。",
+                channelLabel: "CLI 网关",
+                modelLabel: "codex"
+            )
+            let secondRect = CGRect(x: 600, y: 690, width: 794, height: 170)
+            _ = memoryStore.createOrFocusThread(
+                paperHash: loaded.paperHash,
+                paperTitle: loaded.paperTitle,
+                questionLabel: "第 2 题 · 增长率估算",
+                canvasRect: secondRect,
+                initialMessage: ChatTurn(
+                    role: .assistant,
+                    content: "推荐拆分口算：16.84 × 1.112 = 16.84 + 1.684 + 0.202 ≈ 18.73，直接锁定 B。",
+                    channelLabel: "API 直连",
+                    modelLabel: "gemini-2.5-flash"
+                )
+            )
         }
     }
 }
