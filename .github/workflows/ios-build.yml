@@ -1,0 +1,100 @@
+name: iPadOS Native Build & Test
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - "ios/**"
+      - "schemas/**"
+      - ".github/workflows/ios-build.yml"
+
+jobs:
+  build-and-test-ipados:
+    name: Build, Test & Package ExamPad.ipa (macOS)
+    runs-on: macos-15
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Select Xcode & print toolchain info
+        run: |
+          xcodebuild -version
+          swift --version
+
+      - name: Install XcodeGen
+        run: |
+          brew install xcodegen
+          xcodegen --version
+
+      - name: Generate AppIcon PNG & ExamPad.xcodeproj
+        working-directory: ios
+        run: |
+          python3 -B scripts/gen_appicon.py
+          xcodegen generate
+
+      - name: Resolve available iPad Simulator
+        id: sim
+        run: |
+          SIM_ID=$(xcrun simctl list devices available -j | python3 -c '
+          import json, sys
+          data = json.load(sys.stdin).get("devices", {})
+          candidates = []
+          for runtime, devs in data.items():
+              if "iOS" not in runtime:
+                  continue
+              for d in devs:
+                  if d.get("isAvailable") and "iPad" in d.get("name", ""):
+                      candidates.append((runtime, d["name"], d["udid"]))
+          candidates.sort(reverse=True)
+          if not candidates:
+              sys.exit("No available iPad simulator found")
+          print(candidates[0][2])
+          ')
+          echo "udid=$SIM_ID" >> "$GITHUB_OUTPUT"
+          echo "Selected iPad Simulator UDID: $SIM_ID"
+
+      - name: Run XCTest unit suite on iPad Simulator
+        working-directory: ios
+        run: |
+          xcodebuild test \
+            -project ExamPad.xcodeproj \
+            -scheme ExamPad \
+            -destination "platform=iOS Simulator,id=${{ steps.sim.outputs.udid }}" \
+            -resultBundlePath ../build/ExamPadTests.xcresult \
+            CODE_SIGNING_ALLOWED=NO
+
+      - name: Validate exported events.jsonl schema contract (if fixture present)
+        run: |
+          python3 -m pip install --quiet jsonschema
+          python3 -B schemas/validate.py schemas/sample.events.jsonl
+
+      - name: Build Release ExamPad.app (unsigned for Sideloadly / AltStore)
+        working-directory: ios
+        run: |
+          xcodebuild build \
+            -project ExamPad.xcodeproj \
+            -scheme ExamPad \
+            -configuration Release \
+            -sdk iphoneos \
+            -derivedDataPath ../build/DerivedData \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY=""
+
+      - name: Package ExamPad-unsigned.ipa
+        run: |
+          APP_PATH="build/DerivedData/Build/Products/Release-iphoneos/ExamPad.app"
+          test -d "$APP_PATH"
+          rm -rf build/ipa_stage
+          mkdir -p build/ipa_stage/Payload
+          cp -R "$APP_PATH" build/ipa_stage/Payload/
+          (cd build/ipa_stage && zip -qr ../ExamPad-unsigned.ipa Payload)
+          ls -lh build/ExamPad-unsigned.ipa
+
+      - name: Upload ExamPad-unsigned.ipa Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ExamPad-iPadOS-unsigned-ipa
+          path: build/ExamPad-unsigned.ipa
+          retention-days: 30
