@@ -308,6 +308,23 @@ final class AIReviewTests: XCTestCase {
             XCTAssertFalse(desc.contains("sk-test-secret-1234"))
             XCTAssertTrue(desc.contains("***"))
         }
+
+        // baseURL 误填 ?key= 查询参数导致构建 URL 报错时的兜底脱敏校验
+        let badBaseConfig = AIReviewConfig(
+            preferredMode: .apiDirect,
+            apiProvider: .geminiNative,
+            baseURL: "ftp://bad.host/v1beta?key=querySecret999",
+            model: "gemini-2.5-flash"
+        )
+        do {
+            _ = try await service.testConnection(config: badBaseConfig, apiKey: "AIza-secret-9999")
+            XCTFail("应抛出 invalidEndpointURL 错误")
+        } catch {
+            let desc = error.localizedDescription
+            XCTAssertFalse(desc.contains("querySecret999"))
+            XCTAssertFalse(desc.contains("AIza-secret-9999"))
+            XCTAssertTrue(desc.contains("?key=***"))
+        }
     }
 
     // 4. AIReportStore 本地持久化读写删 + AIReviewConfig 非敏感持久化校验

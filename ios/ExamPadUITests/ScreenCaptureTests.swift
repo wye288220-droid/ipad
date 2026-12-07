@@ -17,8 +17,29 @@ final class ScreenCaptureTests: XCTestCase {
         let moreBtn = app.buttons["更多"].firstMatch
         XCTAssertTrue(moreBtn.waitForExistence(timeout: 10), "顶部「更多」按钮未出现")
 
+        // 临时关闭「仅 Apple Pencil 写」以便在模拟器划出 2 笔真实测试笔迹，展示蓝→红时间着色叠加图与计数
+        moreBtn.tap()
+        let pencilSwitch = app.switches.firstMatch
+        if pencilSwitch.waitForExistence(timeout: 5), (pencilSwitch.value as? String) == "1" {
+            pencilSwitch.tap()
+            Thread.sleep(forTimeInterval: 0.3)
+        }
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.15, dy: 0.5)).tap()
+        Thread.sleep(forTimeInterval: 0.6)
+
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.42, dy: 0.36))
+            .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.56, dy: 0.40)))
+        Thread.sleep(forTimeInterval: 0.4)
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.42, dy: 0.44))
+            .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.55, dy: 0.48)))
+        Thread.sleep(forTimeInterval: 0.6)
+
         // 打开「⋯ 更多」并进入独立端侧「AI 复盘与设置」工作台
         moreBtn.tap()
+        if pencilSwitch.waitForExistence(timeout: 3), (pencilSwitch.value as? String) == "0" {
+            pencilSwitch.tap()
+            Thread.sleep(forTimeInterval: 0.2)
+        }
         let aiEntryBtn = app.buttons["AI 复盘与设置"].firstMatch
         XCTAssertTrue(aiEntryBtn.waitForExistence(timeout: 8), "未找到「AI 复盘与设置」入口按钮")
         aiEntryBtn.tap()

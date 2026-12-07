@@ -154,42 +154,77 @@ public struct AIReviewSheetView: View {
 
     // MARK: - Tab 1: 复盘分析
     private var analyzeTabBody: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 14) {
-                modeAndScopeCard
+        GeometryReader { geo in
+            let hPad: CGFloat = 14
+            let colSpacing: CGFloat = 10
+            let contentW = max(320, geo.size.width - hPad * 2)
+            let leftW = ((contentW - colSpacing) * 0.58).rounded(.down)
+            let rightW = max(140, contentW - colSpacing - leftW)
 
-                if let summary {
-                    metricsSummaryCard(summary)
-                }
+            ScrollView {
+                VStack(alignment: .leading, spacing: 10) {
+                    modeAndScopeCard
 
-                overlayPreviewStrip
+                    HStack(alignment: .top, spacing: colSpacing) {
+                        if let summary {
+                            digestSummaryCard(summary)
+                                .frame(width: leftW, alignment: .topLeading)
+                        }
+                        overlayPreviewStrip
+                            .frame(width: rightW, alignment: .topLeading)
+                    }
 
-                if config.preferredMode == .subscriptionShare {
-                    subscriptionActionsCard
-                } else {
-                    apiDirectActionsCard
-                }
+                    if config.preferredMode == .subscriptionShare {
+                        subscriptionActionsCard
+                    } else {
+                        apiDirectActionsCard
+                    }
 
-                if let toastText {
-                    statusBanner(toastText, isError: false)
-                }
-                if let analyzeError {
-                    statusBanner(analyzeError, isError: true)
-                }
+                    if let toastText {
+                        statusBanner(toastText, isError: false)
+                    }
+                    if let analyzeError {
+                        statusBanner(analyzeError, isError: true)
+                    }
 
-                if !activeReportText.isEmpty {
-                    reportOutputCard(title: "本次诊断报告", text: activeReportText)
+                    if !activeReportText.isEmpty {
+                        reportOutputCard(title: "本次诊断报告", text: activeReportText)
+                    }
                 }
+                .padding(.horizontal, hPad)
+                .padding(.vertical, 10)
             }
-            .padding(16)
         }
     }
 
     private var modeAndScopeCard: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text("复盘通道（完全独立于电脑）")
-                .font(.system(size: 12, weight: .semibold))
-                .foregroundColor(palette.textSecondary)
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                Text("复盘通道（完全独立于电脑）")
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundColor(palette.textSecondary)
+
+                Spacer()
+
+                HStack(spacing: 6) {
+                    Text("分析范围")
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundColor(palette.textSecondary)
+
+                    Picker("分析范围", selection: $selectedQuestionScope) {
+                        Text("整场复盘").tag("ALL")
+                        ForEach(store.questionIds, id: \.self) { qid in
+                            Text("单题 \(qid.uppercased())").tag(qid)
+                        }
+                    }
+                    .pickerStyle(.menu)
+                    .tint(palette.textPrimary)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 2)
+                    .background(palette.muted)
+                    .cornerRadius(AppTheme.innerRadius)
+                }
+            }
 
             HStack(spacing: 8) {
                 ForEach(AIReviewMode.allCases) { mode in
@@ -202,7 +237,7 @@ public struct AIReviewSheetView: View {
                         Text(mode.label)
                             .font(.system(size: 12.5, weight: isSelected ? .semibold : .medium))
                             .frame(maxWidth: .infinity)
-                            .padding(.vertical, 8)
+                            .padding(.vertical, 7)
                             .foregroundColor(isSelected ? palette.activeFg : palette.textPrimary)
                             .background(isSelected ? palette.activeBg : palette.muted)
                             .cornerRadius(AppTheme.innerRadius)
@@ -214,56 +249,35 @@ public struct AIReviewSheetView: View {
                     .buttonStyle(.plain)
                 }
             }
-
-            HStack(spacing: 8) {
-                Text("分析范围")
-                    .font(.system(size: 12.5, weight: .medium))
-                    .foregroundColor(palette.textSecondary)
-
-                Spacer()
-
-                Picker("分析范围", selection: $selectedQuestionScope) {
-                    Text("整场复盘").tag("ALL")
-                    ForEach(store.questionIds, id: \.self) { qid in
-                        Text("单题 \(qid.uppercased())").tag(qid)
-                    }
-                }
-                .pickerStyle(.menu)
-                .tint(palette.textPrimary)
-                .padding(.horizontal, 10)
-                .padding(.vertical, 4)
-                .background(palette.muted)
-                .cornerRadius(AppTheme.innerRadius)
-            }
         }
-        .padding(14)
+        .padding(10)
         .background(palette.surface)
         .cornerRadius(AppTheme.outerRadius)
         .overlay(RoundedRectangle(cornerRadius: AppTheme.outerRadius).stroke(palette.border, lineWidth: 1))
     }
 
-    private func metricsSummaryCard(_ s: ExamAnalyticsSummary) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
+    private func digestSummaryCard(_ s: ExamAnalyticsSummary) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
             HStack {
                 Text("端侧实时行为分析摘要")
-                    .font(.system(size: 12.5, weight: .semibold))
+                    .font(.system(size: 12, weight: .semibold))
                     .foregroundColor(palette.textPrimary)
                 Spacer()
                 Text(s.scope.label)
-                    .font(.system(size: 11, weight: .medium))
+                    .font(.system(size: 10.5, weight: .medium))
                     .foregroundColor(palette.textSecondary)
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 3)
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 2)
                     .background(palette.muted)
                     .cornerRadius(AppTheme.innerRadius)
             }
 
             let columns = [
-                GridItem(.flexible(), spacing: 8),
-                GridItem(.flexible(), spacing: 8),
-                GridItem(.flexible(), spacing: 8)
+                GridItem(.flexible(), spacing: 6),
+                GridItem(.flexible(), spacing: 6),
+                GridItem(.flexible(), spacing: 6)
             ]
-            LazyVGrid(columns: columns, spacing: 8) {
+            LazyVGrid(columns: columns, spacing: 6) {
                 metricCell(label: "累计用时", value: formatDurationShort(s.totalDurationMs))
                 metricCell(label: "活跃笔迹", value: "\(s.activeStrokeCount) 笔")
                 metricCell(label: "软删除擦除", value: "\(s.erasedStrokeCount) 笔")
@@ -272,83 +286,88 @@ public struct AIReviewSheetView: View {
                 metricCell(label: "改选 / 撤销", value: "\(s.answerRevisions.count) / \(s.undoCount)")
             }
         }
-        .padding(14)
+        .padding(10)
+        .frame(minHeight: 158, alignment: .top)
         .background(palette.surface)
         .cornerRadius(AppTheme.outerRadius)
         .overlay(RoundedRectangle(cornerRadius: AppTheme.outerRadius).stroke(palette.border, lineWidth: 1))
     }
 
     private func metricCell(label: String, value: String) -> some View {
-        VStack(alignment: .leading, spacing: 3) {
+        VStack(alignment: .leading, spacing: 2) {
             Text(label)
-                .font(.system(size: 11))
+                .font(.system(size: 10.5))
                 .foregroundColor(palette.textSecondary)
                 .lineLimit(1)
             Text(value)
-                .font(.system(size: 14, weight: .semibold))
+                .font(.system(size: 13, weight: .semibold))
                 .monospacedDigit()
                 .foregroundColor(palette.textPrimary)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(10)
+        .padding(.horizontal, 8)
+        .padding(.vertical, 6)
         .background(palette.muted)
         .cornerRadius(AppTheme.innerRadius)
     }
 
     private var overlayPreviewStrip: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 6) {
             HStack {
-                Text("时间着色矢量叠加图预览（始终浅白纸底 · 蓝→紫→红时序）")
-                    .font(.system(size: 12, weight: .semibold))
+                Text("时间着色叠加图（浅白纸底 · 蓝→红）")
+                    .font(.system(size: 11.5, weight: .semibold))
                     .foregroundColor(palette.textSecondary)
+                    .lineLimit(1)
                 Spacer()
-                Text("共 \(renderedPages.count) 页")
-                    .font(.system(size: 11))
+                Text("\(renderedPages.count) 页")
+                    .font(.system(size: 10.5))
                     .monospacedDigit()
                     .foregroundColor(palette.textSecondary)
             }
 
             if renderedPages.isEmpty {
                 Text("当前暂无可渲染 PDF 页面")
-                    .font(.system(size: 12))
+                    .font(.system(size: 11.5))
                     .foregroundColor(palette.textSecondary)
-                    .padding(.vertical, 20)
+                    .padding(.vertical, 16)
                     .frame(maxWidth: .infinity)
                     .background(palette.muted)
                     .cornerRadius(AppTheme.innerRadius)
             } else {
                 ScrollView(.horizontal, showsIndicators: true) {
-                    HStack(spacing: 10) {
+                    HStack(spacing: 8) {
                         ForEach(renderedPages) { item in
-                            VStack(spacing: 4) {
+                            VStack(spacing: 3) {
                                 Image(uiImage: item.image)
                                     .resizable()
                                     .aspectRatio(contentMode: .fit)
-                                    .frame(height: 180)
+                                    .frame(height: 104)
                                     .cornerRadius(AppTheme.innerRadius)
                                     .overlay(
                                         RoundedRectangle(cornerRadius: AppTheme.innerRadius)
                                             .stroke(palette.border, lineWidth: 1)
                                     )
                                 Text("第 \(item.pageIndex) 页 · 笔迹 \(item.activeStrokeCount) · 热区 \(item.hotspotCount)")
-                                    .font(.system(size: 10.5))
+                                    .font(.system(size: 10))
                                     .foregroundColor(palette.textSecondary)
+                                    .lineLimit(1)
                             }
                         }
                     }
                 }
             }
         }
-        .padding(14)
+        .padding(10)
+        .frame(minHeight: 158, alignment: .top)
         .background(palette.surface)
         .cornerRadius(AppTheme.outerRadius)
         .overlay(RoundedRectangle(cornerRadius: AppTheme.outerRadius).stroke(palette.border, lineWidth: 1))
     }
 
     private var subscriptionActionsCard: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 8) {
             Text("订阅额度投喂（零 API 费用 · 直投 iPad 上 ChatGPT / Gemini / Claude App）")
-                .font(.system(size: 12, weight: .semibold))
+                .font(.system(size: 11.5, weight: .semibold))
                 .foregroundColor(palette.textSecondary)
 
             Button {
@@ -359,16 +378,16 @@ public struct AIReviewSheetView: View {
                     Text("生成图包并分享给 ChatGPT / Gemini")
                         .fontWeight(.semibold)
                 }
-                .font(.system(size: 13.5))
+                .font(.system(size: 13))
                 .frame(maxWidth: .infinity)
-                .padding(.vertical, 11)
+                .padding(.vertical, 9)
                 .foregroundColor(palette.activeFg)
                 .background(palette.activeBg)
                 .cornerRadius(AppTheme.innerRadius)
             }
             .buttonStyle(.plain)
 
-            HStack(spacing: 10) {
+            HStack(spacing: 8) {
                 Button {
                     if let p = summary?.prompt {
                         UIPasteboard.general.string = p
@@ -376,9 +395,9 @@ public struct AIReviewSheetView: View {
                     }
                 } label: {
                     Text("仅复制诊断提示词")
-                        .font(.system(size: 12.5, weight: .medium))
+                        .font(.system(size: 12, weight: .medium))
                         .frame(maxWidth: .infinity)
-                        .padding(.vertical, 9)
+                        .padding(.vertical, 8)
                         .foregroundColor(palette.textPrimary)
                         .background(palette.muted)
                         .cornerRadius(AppTheme.innerRadius)
@@ -391,9 +410,9 @@ public struct AIReviewSheetView: View {
                     showPasteImportSheet = true
                 } label: {
                     Text("粘贴官方 App 回复入库")
-                        .font(.system(size: 12.5, weight: .medium))
+                        .font(.system(size: 12, weight: .medium))
                         .frame(maxWidth: .infinity)
-                        .padding(.vertical, 9)
+                        .padding(.vertical, 8)
                         .foregroundColor(palette.textPrimary)
                         .background(palette.muted)
                         .cornerRadius(AppTheme.innerRadius)
@@ -402,17 +421,17 @@ public struct AIReviewSheetView: View {
                 .buttonStyle(.plain)
             }
         }
-        .padding(14)
+        .padding(10)
         .background(palette.surface)
         .cornerRadius(AppTheme.outerRadius)
         .overlay(RoundedRectangle(cornerRadius: AppTheme.outerRadius).stroke(palette.border, lineWidth: 1))
     }
 
     private var apiDirectActionsCard: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 8) {
             HStack {
                 Text("API 直连（\(config.apiProvider.label) · \(config.model)）")
-                    .font(.system(size: 12, weight: .semibold))
+                    .font(.system(size: 11.5, weight: .semibold))
                     .foregroundColor(palette.textSecondary)
                 Spacer()
                 Text(keySavedForCurrentProvider ? "钥匙串已保存密钥" : "未配置密钥")
@@ -425,9 +444,9 @@ public struct AIReviewSheetView: View {
                     selectedTab = .settings
                 } label: {
                     Text("尚未保存 API Key，点击前往「接口设置」填写")
-                        .font(.system(size: 12.5, weight: .medium))
+                        .font(.system(size: 12, weight: .medium))
                         .frame(maxWidth: .infinity)
-                        .padding(.vertical, 9)
+                        .padding(.vertical, 8)
                         .foregroundColor(palette.textPrimary)
                         .background(palette.muted)
                         .cornerRadius(AppTheme.innerRadius)
@@ -449,9 +468,9 @@ public struct AIReviewSheetView: View {
                     Text(isAnalyzingAPI ? "正在发送时间着色图与日志分析..." : "开始 API 全自动复盘")
                         .fontWeight(.semibold)
                 }
-                .font(.system(size: 13.5))
+                .font(.system(size: 13))
                 .frame(maxWidth: .infinity)
-                .padding(.vertical, 11)
+                .padding(.vertical, 9)
                 .foregroundColor(palette.activeFg)
                 .background(palette.activeBg.opacity(isAnalyzingAPI ? 0.75 : 1.0))
                 .cornerRadius(AppTheme.innerRadius)
@@ -459,7 +478,7 @@ public struct AIReviewSheetView: View {
             .buttonStyle(.plain)
             .disabled(isAnalyzingAPI)
         }
-        .padding(14)
+        .padding(10)
         .background(palette.surface)
         .cornerRadius(AppTheme.outerRadius)
         .overlay(RoundedRectangle(cornerRadius: AppTheme.outerRadius).stroke(palette.border, lineWidth: 1))

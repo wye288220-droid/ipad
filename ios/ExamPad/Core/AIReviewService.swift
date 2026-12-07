@@ -262,6 +262,14 @@ public final class AIReviewService: Sendable {
                 out = out.replacingOccurrences(of: trimmed, with: "***")
             }
         }
+        // 对误填进 baseURL 查询参数中的 key / api_key / apikey / token 做正则兜底脱敏
+        if let regex = try? NSRegularExpression(
+            pattern: #"([?&](?:key|api_key|apikey|token|access_token)=)[^&\s#\"']+"#,
+            options: [.caseInsensitive]
+        ) {
+            let range = NSRange(out.startIndex..<out.endIndex, in: out)
+            out = regex.stringByReplacingMatches(in: out, options: [], range: range, withTemplate: "$1***")
+        }
         return out
     }
 
@@ -443,17 +451,16 @@ public final class AIReviewService: Sendable {
         jpegImages: [Data],
         timeoutSec: TimeInterval
     ) async throws -> String {
-        let request = try buildURLRequest(
-            config: config,
-            apiKey: apiKey,
-            prompt: prompt,
-            jpegImages: jpegImages,
-            timeoutSec: timeoutSec
-        )
-
         let data: Data
         let http: HTTPURLResponse
         do {
+            let request = try buildURLRequest(
+                config: config,
+                apiKey: apiKey,
+                prompt: prompt,
+                jpegImages: jpegImages,
+                timeoutSec: timeoutSec
+            )
             (data, http) = try await transport.send(request)
         } catch let err as AIReviewError {
             throw sanitizeError(err, apiKey: apiKey)
