@@ -557,7 +557,9 @@ public final class SessionStore: ObservableObject {
                 st.strokesById[strokeId] = rec
                 if !st.activeStrokeSet.contains(strokeId) {
                     st.activeStrokeSet.insert(strokeId)
-                    st.activeStrokeOrder.append(strokeId)
+                    if !st.activeStrokeOrder.contains(strokeId) {
+                        st.activeStrokeOrder.append(strokeId)
+                    }
                 }
                 st.undoStack.append(ev)
             case .erase(let eraseId, _, let erasedIds):
@@ -575,7 +577,9 @@ public final class SessionStore: ObservableObject {
                     for sid in restoredIds where st.strokesById[sid] != nil {
                         if !st.activeStrokeSet.contains(sid) {
                             st.activeStrokeSet.insert(sid)
-                            st.activeStrokeOrder.append(sid)
+                            if !st.activeStrokeOrder.contains(sid) {
+                                st.activeStrokeOrder.append(sid)
+                            }
                         }
                     }
                 }
