@@ -5,6 +5,7 @@ struct ExamPadApp: App {
     @Environment(\.scenePhase) private var scenePhase
     @StateObject private var library: PaperLibrary
     @StateObject private var store: SessionStore
+    @StateObject private var themeSettings = ThemeSettings()
 
     init() {
         let lib = PaperLibrary()
@@ -15,8 +16,8 @@ struct ExamPadApp: App {
 
     var body: some Scene {
         WindowGroup {
-            ExamWorkspaceView(store: store, library: library)
-                .preferredColorScheme(.light)
+            ExamWorkspaceView(store: store, library: library, themeSettings: themeSettings)
+                .preferredColorScheme(themeSettings.theme == .dark ? .dark : .light)
         }
         .onChange(of: scenePhase) { _, newPhase in
             if newPhase == .background || newPhase == .inactive {

@@ -11,42 +11,55 @@ final class ScreenCaptureTests: XCTestCase {
         let app = XCUIApplication()
         app.launch()
 
-        // 1. 横屏默认主画布
         XCUIDevice.shared.orientation = .landscapeLeft
         let splitBtn = app.buttons["分屏"].firstMatch
         XCTAssertTrue(splitBtn.waitForExistence(timeout: 20), "主界面顶部「分屏」按钮未出现")
-
+        let moreBtn = app.buttons["更多"].firstMatch
+        XCTAssertTrue(moreBtn.waitForExistence(timeout: 10), "顶部「更多」按钮未出现")
         let fitBtn = app.buttons["归位"].firstMatch
+
+        // 1. 黑夜护眼模式横屏主画布（PDF 智能黑白互换）
+        moreBtn.tap()
+        let darkBtn = app.buttons["黑夜"].firstMatch
+        XCTAssertTrue(darkBtn.waitForExistence(timeout: 5), "未找到「黑夜」主题按钮")
+        darkBtn.tap()
+        dismissPopover(in: app)
         if fitBtn.exists && fitBtn.isHittable {
             fitBtn.tap()
         }
         Thread.sleep(forTimeInterval: 2.8)
-        try captureAndSave(name: "01_landscape_main.jpg")
+        try captureAndSave(name: "01_landscape_dark.jpg")
 
-        // 2. 横屏分屏态
+        // 2. 米黄护眼模式横屏主画布
+        moreBtn.tap()
+        let creamBtn = app.buttons["米黄"].firstMatch
+        XCTAssertTrue(creamBtn.waitForExistence(timeout: 5), "未找到「米黄」主题按钮")
+        creamBtn.tap()
+        dismissPopover(in: app)
+        Thread.sleep(forTimeInterval: 1.5)
+        try captureAndSave(name: "02_landscape_cream.jpg")
+
+        // 3. 白天模式横屏分屏态（验证 P1 分屏适宽完整显示第4列「利润率」+ P2 顶栏 0pt 位移）
+        moreBtn.tap()
+        let lightBtn = app.buttons["白天"].firstMatch
+        XCTAssertTrue(lightBtn.waitForExistence(timeout: 5), "未找到「白天」主题按钮")
+        lightBtn.tap()
+        dismissPopover(in: app)
         splitBtn.tap()
         Thread.sleep(forTimeInterval: 2.0)
-        try captureAndSave(name: "02_landscape_split.jpg")
+        try captureAndSave(name: "03_landscape_split_fit.jpg")
 
-        // 3. 关闭分屏后展开右上「⋯ 更多」菜单
+        // 4. 关闭分屏后展开「⋯ 更多」菜单（展示三档护眼主题 + 界面比例）
         splitBtn.tap()
         Thread.sleep(forTimeInterval: 0.8)
-        let moreBtn = app.buttons["更多"].firstMatch
-        XCTAssertTrue(moreBtn.waitForExistence(timeout: 5), "顶部「更多」按钮未出现")
         moreBtn.tap()
         Thread.sleep(forTimeInterval: 1.0)
-        try captureAndSave(name: "03_more_menu.jpg")
+        try captureAndSave(name: "04_more_menu_themes.jpg")
+    }
 
-        // 4. 关闭菜单并旋转竖屏抓拍竖屏主画布
+    private func dismissPopover(in app: XCUIApplication) {
         app.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.5)).tap()
         Thread.sleep(forTimeInterval: 0.7)
-        XCUIDevice.shared.orientation = .portrait
-        Thread.sleep(forTimeInterval: 1.2)
-        if fitBtn.waitForExistence(timeout: 5) && fitBtn.isHittable {
-            fitBtn.tap()
-        }
-        Thread.sleep(forTimeInterval: 2.8)
-        try captureAndSave(name: "04_portrait_main.jpg")
     }
 
     private func captureAndSave(name: String) throws {
@@ -57,17 +70,14 @@ final class ScreenCaptureTests: XCTestCase {
             return
         }
 
-        // 1) 写入宿主机 /tmp/exampad_shots
         let hostDir = URL(fileURLWithPath: "/tmp/exampad_shots", isDirectory: true)
         try? FileManager.default.createDirectory(at: hostDir, withIntermediateDirectories: true)
         try? jpegData.write(to: hostDir.appendingPathComponent(name), options: .atomic)
 
-        // 2) 写入模拟器容器临时目录
         let simTmpDir = FileManager.default.temporaryDirectory.appendingPathComponent("exampad_shots", isDirectory: true)
         try? FileManager.default.createDirectory(at: simTmpDir, withIntermediateDirectories: true)
         try? jpegData.write(to: simTmpDir.appendingPathComponent(name), options: .atomic)
 
-        // 3) 通过 XCTAttachment 持久化进 xcresult
         let attachment = XCTAttachment(data: jpegData, uniformTypeIdentifier: "public.jpeg")
         attachment.name = name
         attachment.lifetime = .keepAlways

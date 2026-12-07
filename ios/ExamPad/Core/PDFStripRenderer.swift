@@ -1,6 +1,7 @@
 import Foundation
 import PDFKit
 import UIKit
+import CoreImage
 
 public struct LoadedPDFPaper {
     public let document: PDFDocument
@@ -13,6 +14,16 @@ public struct LoadedPDFPaper {
 }
 
 public enum PDFStripRenderer {
+    // sRGB 工作空间可保证矩阵亮度偏移直接映射到目标 sRGB 色值（深炭 #171719 / 柔白 #E0E0E4）
+    private static let sharedCIContext: CIContext = {
+        let srgb = CGColorSpace(name: CGColorSpace.sRGB)
+        return CIContext(options: [
+            .workingColorSpace: srgb as Any,
+            .outputColorSpace: srgb as Any,
+            .useSoftwareRenderer: false
+        ])
+    }()
+
     public static func loadPaper(
         pdfData: Data,
         title: String,
@@ -56,11 +67,12 @@ public enum PDFStripRenderer {
         )
     }
 
-    /// 将单个 PDF 页面切片按 Retina 高清倍率和裁边信息渲染为 UIImage
+    /// 将单个 PDF 页面切片按 Retina 高清倍率、裁边信息与护眼主题渲染为 UIImage
     public static func renderSlice(
         document: PDFDocument,
         slice: PDFPageSlice,
-        scale: CGFloat = 2.0
+        scale: CGFloat = 2.0,
+        theme: AppAppearanceTheme = .light
     ) -> UIImage? {
         let pageIdx = max(0, slice.block.pageIndex - 1)
         guard let page = document.page(at: pageIdx) else { return nil }
@@ -73,9 +85,13 @@ public enum PDFStripRenderer {
         format.opaque = true
 
         let renderer = UIGraphicsImageRenderer(size: targetRect.size, format: format)
-        return renderer.image { ctx in
+        let baseImage = renderer.image { ctx in
             let cg = ctx.cgContext
-            UIColor.white.setFill()
+            if theme == .cream {
+                UIColor(hex: "#FBF6E9").setFill()
+            } else {
+                UIColor.white.setFill()
+            }
             cg.fill(CGRect(origin: .zero, size: targetRect.size))
 
             let mediaBox = page.bounds(for: .mediaBox)
@@ -83,6 +99,9 @@ public enum PDFStripRenderer {
             let scaleFactor = targetRect.width / origW
 
             cg.saveGState()
+            if theme == .cream {
+                cg.setBlendMode(.multiply)
+            }
             // UIKit Y 轴向下 -> 翻转到 PDF 左下原点坐标系
             cg.translateBy(x: 0, y: targetRect.height)
             cg.scaleBy(x: scaleFactor, y: -scaleFactor)
@@ -91,6 +110,11 @@ public enum PDFStripRenderer {
             page.draw(with: .mediaBox, to: cg)
             cg.restoreGState()
         }
+
+        if theme == .dark {
+            return applyDarkInversion(to: baseImage) ?? baseImage
+        }
+        return baseImage
     }
 
     /// 渲染画布坐标系中任意矩形区域（供分屏第二视口与高清浮窗直出使用）
@@ -98,7 +122,8 @@ public enum PDFStripRenderer {
         document: PDFDocument,
         slices: [PDFPageSlice],
         canvasRect: CGRect,
-        scale: CGFloat = 2.5
+        scale: CGFloat = 2.5,
+        theme: AppAppearanceTheme = .light
     ) -> UIImage? {
         guard canvasRect.width > 2, canvasRect.height > 2 else { return nil }
         let safeScale = min(3.0, max(1.0, scale))
@@ -108,9 +133,13 @@ public enum PDFStripRenderer {
 
         let outputSize = canvasRect.size
         let renderer = UIGraphicsImageRenderer(size: outputSize, format: format)
-        return renderer.image { ctx in
+        let baseImage = renderer.image { ctx in
             let cg = ctx.cgContext
-            AppTheme.canvasBgUI.setFill()
+            if theme == .cream {
+                AppTheme.palette(for: .cream).canvasBgUI.setFill()
+            } else {
+                AppTheme.palette(for: .light).canvasBgUI.setFill()
+            }
             cg.fill(CGRect(origin: .zero, size: outputSize))
 
             for slice in slices {
@@ -128,9 +157,16 @@ public enum PDFStripRenderer {
 
                 cg.saveGState()
                 cg.clip(to: localPaperRect)
-                UIColor.white.setFill()
+                if theme == .cream {
+                    UIColor(hex: "#FBF6E9").setFill()
+                } else {
+                    UIColor.white.setFill()
+                }
                 cg.fill(localPaperRect)
 
+                if theme == .cream {
+                    cg.setBlendMode(.multiply)
+                }
                 let mediaBox = page.bounds(for: .mediaBox)
                 let scaleFactor = sRect.width / max(1.0, mediaBox.width)
                 cg.translateBy(x: localPaperRect.minX, y: localPaperRect.maxY)
@@ -140,6 +176,38 @@ public enum PDFStripRenderer {
                 cg.restoreGState()
             }
         }
+
+        if theme == .dark {
+            return applyDarkInversion(to: baseImage) ?? baseImage
+        }
+        return baseImage
+    }
+
+    /// 黑夜护眼智能黑白互换：CIColorInvert + CIHueAdjust(.pi) 保色相 + 柔和亮度映射至深炭纸底 #171719 & 柔白字 #E0E0E4
+    public static func applyDarkInversion(to image: UIImage) -> UIImage? {
+        guard let cgSource = image.cgImage else { return nil }
+        let input = CIImage(cgImage: cgSource)
+
+        guard let invert = CIFilter(name: "CIColorInvert") else { return nil }
+        invert.setValue(input, forKey: kCIInputImageKey)
+        guard let inverted = invert.outputImage else { return nil }
+
+        guard let hueAdjust = CIFilter(name: "CIHueAdjust") else { return nil }
+        hueAdjust.setValue(inverted, forKey: kCIInputImageKey)
+        hueAdjust.setValue(Double.pi, forKey: kCIInputAngleKey)
+        guard let hueRestored = hueAdjust.outputImage else { return nil }
+
+        guard let matrix = CIFilter(name: "CIColorMatrix") else { return nil }
+        matrix.setValue(hueRestored, forKey: kCIInputImageKey)
+        matrix.setValue(CIVector(x: 0.79, y: 0, z: 0, w: 0), forKey: "inputRVector")
+        matrix.setValue(CIVector(x: 0, y: 0.79, z: 0, w: 0), forKey: "inputGVector")
+        matrix.setValue(CIVector(x: 0, y: 0, z: 0.79, w: 0), forKey: "inputBVector")
+        matrix.setValue(CIVector(x: 0, y: 0, z: 0, w: 1), forKey: "inputAVector")
+        matrix.setValue(CIVector(x: 0.09, y: 0.09, z: 0.09, w: 0), forKey: "inputBiasVector")
+        guard let finalCI = matrix.outputImage else { return nil }
+
+        guard let outCG = sharedCIContext.createCGImage(finalCI, from: input.extent) else { return nil }
+        return UIImage(cgImage: outCG, scale: image.scale, orientation: image.imageOrientation)
     }
 }
 

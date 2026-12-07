@@ -2,49 +2,56 @@ import SwiftUI
 import UIKit
 import PDFKit
 
-/// 独立只读第二 PDFKit 高清分屏视口（横屏左置、竖屏顶置，支持自由拖放与 -/+/复位/关闭）
+/// 独立只读第二 PDFKit 高清分屏视口（横屏左置、竖屏顶置，打开/换卷/复位自动适宽无横向截断）
 public struct ReferenceSplitPane: View {
     public let loadedPDF: LoadedPDFPaper?
+    public let appearanceTheme: AppAppearanceTheme
     public let onClose: () -> Void
 
     @State private var zoomScale: CGFloat = 1.0
     @State private var resetTrigger: Int = 0
 
-    public init(loadedPDF: LoadedPDFPaper?, onClose: @escaping () -> Void) {
+    public init(
+        loadedPDF: LoadedPDFPaper?,
+        appearanceTheme: AppAppearanceTheme = .light,
+        onClose: @escaping () -> Void
+    ) {
         self.loadedPDF = loadedPDF
+        self.appearanceTheme = appearanceTheme
         self.onClose = onClose
     }
 
     public var body: some View {
+        let palette = AppTheme.palette(for: appearanceTheme)
         VStack(spacing: 0) {
             HStack(spacing: 8) {
                 Text("实时高清参考 · 只读")
                     .font(.system(size: 11.5, weight: .semibold))
-                    .foregroundColor(AppTheme.textSecondary)
+                    .foregroundColor(palette.textSecondary)
                     .lineLimit(1)
                 Spacer()
                 HStack(spacing: 4) {
-                    toolbarButton("-") {
-                        zoomScale = max(0.5, (zoomScale - 0.2).rounded(toPlaces: 2))
+                    toolbarButton("-", palette: palette) {
+                        zoomScale = max(0.35, (zoomScale - 0.15).rounded(toPlaces: 2))
                     }
-                    toolbarButton("+") {
-                        zoomScale = min(4.0, (zoomScale + 0.2).rounded(toPlaces: 2))
+                    toolbarButton("+", palette: palette) {
+                        zoomScale = min(4.0, (zoomScale + 0.15).rounded(toPlaces: 2))
                     }
-                    toolbarButton("复位") {
-                        zoomScale = 1.0
+                    toolbarButton("复位", palette: palette) {
                         resetTrigger += 1
                     }
-                    toolbarButton("关闭", action: onClose)
+                    toolbarButton("关闭", palette: palette, action: onClose)
                 }
             }
             .padding(.horizontal, 10)
             .padding(.vertical, 6)
-            .background(AppTheme.muted)
-            .overlay(Rectangle().frame(height: 1).foregroundColor(AppTheme.border), alignment: .bottom)
+            .background(palette.muted)
+            .overlay(Rectangle().frame(height: 1).foregroundColor(palette.border), alignment: .bottom)
 
             if let loadedPDF {
                 ReadOnlyPDFScrollView(
                     paper: loadedPDF,
+                    appearanceTheme: appearanceTheme,
                     requestedZoom: $zoomScale,
                     resetTrigger: resetTrigger
                 )
@@ -52,30 +59,30 @@ public struct ReferenceSplitPane: View {
                 VStack(spacing: 8) {
                     Text("暂未导入试卷")
                         .font(.system(size: 13, weight: .medium))
-                        .foregroundColor(AppTheme.textSecondary)
+                        .foregroundColor(palette.textSecondary)
                     Text("导入 PDF 或加载模拟卷后，即可在此对比资料分析材料")
                         .font(.system(size: 11.5))
-                        .foregroundColor(AppTheme.textSecondary)
+                        .foregroundColor(palette.textSecondary)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background(AppTheme.canvasBg)
+                .background(palette.canvasBg)
             }
         }
-        .background(AppTheme.canvasBg)
+        .background(palette.canvasBg)
     }
 
-    private func toolbarButton(_ title: String, action: @escaping () -> Void) -> some View {
+    private func toolbarButton(_ title: String, palette: ThemePalette, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Text(title)
                 .font(.system(size: 11, weight: .medium))
-                .foregroundColor(AppTheme.textPrimary)
+                .foregroundColor(palette.textPrimary)
                 .padding(.horizontal, 8)
                 .padding(.vertical, 3)
-                .background(AppTheme.surface)
+                .background(palette.surface)
                 .cornerRadius(4)
                 .overlay(
                     RoundedRectangle(cornerRadius: 4)
-                        .stroke(AppTheme.border, lineWidth: 1)
+                        .stroke(palette.border, lineWidth: 1)
                 )
         }
         .buttonStyle(.plain)
@@ -84,6 +91,7 @@ public struct ReferenceSplitPane: View {
 
 private struct ReadOnlyPDFScrollView: UIViewRepresentable {
     let paper: LoadedPDFPaper
+    let appearanceTheme: AppAppearanceTheme
     @Binding var requestedZoom: CGFloat
     let resetTrigger: Int
 
@@ -92,11 +100,12 @@ private struct ReadOnlyPDFScrollView: UIViewRepresentable {
     }
 
     func makeUIView(context: Context) -> UIScrollView {
+        let palette = AppTheme.palette(for: appearanceTheme)
         let sv = UIScrollView()
         sv.delegate = context.coordinator
-        sv.minimumZoomScale = 0.5
+        sv.minimumZoomScale = 0.35
         sv.maximumZoomScale = 4.0
-        sv.backgroundColor = AppTheme.canvasBgUI
+        sv.backgroundColor = palette.canvasBgUI
         sv.contentInsetAdjustmentBehavior = .never
 
         let container = UIView()
@@ -104,6 +113,7 @@ private struct ReadOnlyPDFScrollView: UIViewRepresentable {
         sv.addSubview(container)
         context.coordinator.scrollView = sv
         context.coordinator.containerView = container
+        context.coordinator.currentTheme = appearanceTheme
 
         context.coordinator.rebuild(paper: paper, scrollView: sv)
         return sv
@@ -111,18 +121,26 @@ private struct ReadOnlyPDFScrollView: UIViewRepresentable {
 
     func updateUIView(_ scrollView: UIScrollView, context: Context) {
         context.coordinator.parent = self
-        if context.coordinator.paperHash != paper.paperHash {
-            context.coordinator.rebuild(paper: paper, scrollView: scrollView)
+        let coord = context.coordinator
+
+        if coord.currentTheme != appearanceTheme {
+            coord.applyTheme(appearanceTheme, paper: paper, scrollView: scrollView)
         }
-        if abs(scrollView.zoomScale - requestedZoom) > 0.04, !scrollView.isZooming {
-            scrollView.setZoomScale(requestedZoom, animated: true)
+        if coord.paperHash != paper.paperHash {
+            coord.rebuild(paper: paper, scrollView: scrollView)
         }
-        if context.coordinator.lastResetTrigger != resetTrigger {
-            context.coordinator.lastResetTrigger = resetTrigger
-            scrollView.setZoomScale(1.0, animated: true)
-            scrollView.setContentOffset(.zero, animated: true)
+        if scrollView.bounds.width > 40 && abs(scrollView.bounds.width - coord.lastFittedBoundsWidth) > 2.0 {
+            DispatchQueue.main.async {
+                coord.applyFitWidth(scrollView: scrollView, animated: false)
+            }
         }
-        context.coordinator.refreshVisible(paper: paper, scrollView: scrollView)
+        if coord.lastResetTrigger != resetTrigger {
+            coord.lastResetTrigger = resetTrigger
+            coord.applyFitWidth(scrollView: scrollView, animated: true)
+        } else if abs(scrollView.zoomScale - requestedZoom) > 0.04, !scrollView.isZooming, coord.lastFittedBoundsWidth > 0 {
+            scrollView.setZoomScale(max(scrollView.minimumZoomScale, min(4.0, requestedZoom)), animated: true)
+        }
+        coord.refreshVisible(paper: paper, scrollView: scrollView)
     }
 
     @MainActor
@@ -131,7 +149,9 @@ private struct ReadOnlyPDFScrollView: UIViewRepresentable {
         weak var scrollView: UIScrollView?
         weak var containerView: UIView?
         var paperHash: String?
+        var currentTheme: AppAppearanceTheme = .light
         var lastResetTrigger: Int = 0
+        var lastFittedBoundsWidth: CGFloat = 0
         private var imageViews: [Int: UIImageView] = [:]
         private var localFrames: [Int: CGRect] = [:]
         private let cache = NSCache<NSNumber, UIImage>()
@@ -142,14 +162,29 @@ private struct ReadOnlyPDFScrollView: UIViewRepresentable {
             cache.countLimit = 8
         }
 
+        func applyTheme(_ theme: AppAppearanceTheme, paper: LoadedPDFPaper, scrollView: UIScrollView) {
+            currentTheme = theme
+            let palette = AppTheme.palette(for: theme)
+            scrollView.backgroundColor = palette.canvasBgUI
+            cache.removeAllObjects()
+            for iv in imageViews.values {
+                iv.backgroundColor = palette.paperCardBgUI
+                iv.layer.borderColor = palette.borderUI.cgColor
+                iv.image = nil
+            }
+            refreshVisible(paper: paper, scrollView: scrollView)
+        }
+
         func rebuild(paper: LoadedPDFPaper, scrollView: UIScrollView) {
             paperHash = paper.paperHash
+            lastFittedBoundsWidth = 0
             cache.removeAllObjects()
             guard let containerView else { return }
             imageViews.values.forEach { $0.removeFromSuperview() }
             imageViews.removeAll()
             localFrames.removeAll()
 
+            let palette = AppTheme.palette(for: currentTheme)
             let pad: CGFloat = 12
             let width: CGFloat = CGFloat(CanvasConstants.defaultPaperWidth)
             var curY: CGFloat = pad
@@ -157,8 +192,8 @@ private struct ReadOnlyPDFScrollView: UIViewRepresentable {
                 let h = slice.canvasCGRect.height
                 let rect = CGRect(x: pad, y: curY, width: width, height: h)
                 let iv = UIImageView(frame: rect)
-                iv.backgroundColor = .white
-                iv.layer.borderColor = AppTheme.borderUI.cgColor
+                iv.backgroundColor = palette.paperCardBgUI
+                iv.layer.borderColor = palette.borderUI.cgColor
                 iv.layer.borderWidth = 1
                 containerView.addSubview(iv)
                 imageViews[slice.block.pageIndex] = iv
@@ -170,11 +205,28 @@ private struct ReadOnlyPDFScrollView: UIViewRepresentable {
             scrollView.zoomScale = 1.0
             containerView.frame = CGRect(origin: .zero, size: totalSize)
             scrollView.contentSize = totalSize
-            refreshVisible(paper: paper, scrollView: scrollView)
+            DispatchQueue.main.async { [weak self, weak scrollView] in
+                guard let self, let scrollView else { return }
+                self.applyFitWidth(scrollView: scrollView, animated: false)
+            }
+        }
+
+        func applyFitWidth(scrollView: UIScrollView, animated: Bool) {
+            let boundsW = scrollView.bounds.width
+            guard boundsW > 40 else { return }
+            lastFittedBoundsWidth = boundsW
+            let fitWidthScale = max(0.35, min(1.2, (boundsW - 24.0) / CGFloat(CanvasConstants.defaultPaperWidth)))
+            scrollView.minimumZoomScale = min(0.35, fitWidthScale)
+            scrollView.setZoomScale(fitWidthScale, animated: animated)
+            scrollView.setContentOffset(.zero, animated: animated)
+            DispatchQueue.main.async { [weak self] in
+                self?.parent.requestedZoom = fitWidthScale
+            }
+            refreshVisible(paper: parent.paper, scrollView: scrollView)
         }
 
         func refreshVisible(paper: LoadedPDFPaper, scrollView: UIScrollView) {
-            let z = max(0.5, scrollView.zoomScale)
+            let z = max(0.35, scrollView.zoomScale)
             let vis = CGRect(
                 x: scrollView.contentOffset.x / z,
                 y: scrollView.contentOffset.y / z,
@@ -190,7 +242,7 @@ private struct ReadOnlyPDFScrollView: UIViewRepresentable {
                     let key = NSNumber(value: idx)
                     if let cached = cache.object(forKey: key) {
                         if iv.image !== cached { iv.image = cached }
-                    } else if let img = PDFStripRenderer.renderSlice(document: paper.document, slice: slice, scale: scale) {
+                    } else if let img = PDFStripRenderer.renderSlice(document: paper.document, slice: slice, scale: scale, theme: currentTheme) {
                         cache.setObject(img, forKey: key)
                         iv.image = img
                     }

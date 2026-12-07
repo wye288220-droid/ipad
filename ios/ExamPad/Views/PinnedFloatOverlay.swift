@@ -15,11 +15,12 @@ public struct PinnedFloatCard: Identifiable, Equatable {
     }
 }
 
-/// 高清可拖可缩放参考浮窗（整卡拖动限边界 + 右下角拖拽缩放并触发高分重绘 + 关闭按钮）
+/// 高清可拖可缩放参考浮窗（整卡拖动限边界 + 右下角拖拽缩放并触发高分重绘 + 主题自适应 + 关闭按钮）
 public struct PinnedFloatOverlay: View {
     @Binding public var card: PinnedFloatCard
     public let paper: LoadedPDFPaper?
     public let stageSize: CGSize
+    public let appearanceTheme: AppAppearanceTheme
     public let onClose: () -> Void
 
     @State private var renderedImage: UIImage?
@@ -30,37 +31,40 @@ public struct PinnedFloatOverlay: View {
         card: Binding<PinnedFloatCard>,
         paper: LoadedPDFPaper?,
         stageSize: CGSize,
+        appearanceTheme: AppAppearanceTheme = .light,
         onClose: @escaping () -> Void
     ) {
         self._card = card
         self.paper = paper
         self.stageSize = stageSize
+        self.appearanceTheme = appearanceTheme
         self.onClose = onClose
     }
 
     public var body: some View {
+        let palette = AppTheme.palette(for: appearanceTheme)
         VStack(spacing: 0) {
             HStack(spacing: 6) {
                 Text("参考浮窗 · 可拖缩放")
                     .font(.system(size: 11, weight: .semibold))
-                    .foregroundColor(AppTheme.textSecondary)
+                    .foregroundColor(palette.textSecondary)
                 Spacer()
                 Button(action: onClose) {
                     Text("关闭")
                         .font(.system(size: 10.5, weight: .medium))
-                        .foregroundColor(AppTheme.textPrimary)
+                        .foregroundColor(palette.textPrimary)
                         .padding(.horizontal, 7)
                         .padding(.vertical, 2)
-                        .background(AppTheme.surface)
+                        .background(palette.surface)
                         .cornerRadius(4)
-                        .overlay(RoundedRectangle(cornerRadius: 4).stroke(AppTheme.border, lineWidth: 1))
+                        .overlay(RoundedRectangle(cornerRadius: 4).stroke(palette.border, lineWidth: 1))
                 }
                 .buttonStyle(.plain)
             }
             .padding(.horizontal, 8)
             .padding(.vertical, 5)
-            .background(AppTheme.muted)
-            .overlay(Rectangle().frame(height: 1).foregroundColor(AppTheme.border), alignment: .bottom)
+            .background(palette.muted)
+            .overlay(Rectangle().frame(height: 1).foregroundColor(palette.border), alignment: .bottom)
 
             ZStack(alignment: .bottomTrailing) {
                 if let img = renderedImage {
@@ -68,22 +72,22 @@ public struct PinnedFloatOverlay: View {
                         .resizable()
                         .aspectRatio(contentMode: .fit)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .background(Color.white)
+                        .background(palette.paperCardBg)
                 } else {
-                    Color.white
+                    palette.paperCardBg
                         .overlay(
                             Text("正在渲染高清切片...")
                                 .font(.system(size: 11))
-                                .foregroundColor(AppTheme.textSecondary)
+                                .foregroundColor(palette.textSecondary)
                         )
                 }
 
                 // 右下角缩放手柄
                 Image(systemName: "arrow.up.left.and.arrow.down.right")
                     .font(.system(size: 10, weight: .semibold))
-                    .foregroundColor(AppTheme.zinc900Foreground)
+                    .foregroundColor(palette.activeFg)
                     .padding(5)
-                    .background(AppTheme.zinc900.opacity(0.88))
+                    .background(palette.activeBg.opacity(0.9))
                     .clipShape(Circle())
                     .padding(6)
                     .gesture(
@@ -108,13 +112,13 @@ public struct PinnedFloatOverlay: View {
             }
         }
         .frame(width: card.size.width, height: card.size.height)
-        .background(AppTheme.surface)
+        .background(palette.surface)
         .cornerRadius(AppTheme.outerRadius)
         .overlay(
             RoundedRectangle(cornerRadius: AppTheme.outerRadius)
-                .stroke(AppTheme.border, lineWidth: 1)
+                .stroke(palette.border, lineWidth: 1)
         )
-        .shadow(color: Color.black.opacity(0.12), radius: 12, x: 0, y: 4)
+        .shadow(color: Color.black.opacity(appearanceTheme == .dark ? 0.35 : 0.12), radius: 12, x: 0, y: 4)
         .position(
             x: clampedOrigin.x + card.size.width / 2,
             y: clampedOrigin.y + card.size.height / 2
@@ -141,6 +145,9 @@ public struct PinnedFloatOverlay: View {
         .onChange(of: paper?.paperHash) { _, _ in
             renderHighRes()
         }
+        .onChange(of: appearanceTheme) { _, _ in
+            renderHighRes()
+        }
     }
 
     private var clampedOrigin: CGPoint {
@@ -164,7 +171,8 @@ public struct PinnedFloatOverlay: View {
             document: paper.document,
             slices: paper.slices,
             canvasRect: card.canvasRect,
-            scale: targetScale
+            scale: targetScale,
+            theme: appearanceTheme
         )
     }
 }

@@ -9,6 +9,7 @@ public struct InfiniteExamCanvasView: UIViewRepresentable {
     public let activeTool: WorkspaceTool
     public let boldColorHex: String
     public let pencilOnly: Bool
+    public let appearanceTheme: AppAppearanceTheme
     @Binding public var viewport: CanvasViewport
     public let fitTrigger: Int
     public let zoomAdjustTrigger: Int
@@ -21,6 +22,7 @@ public struct InfiniteExamCanvasView: UIViewRepresentable {
         activeTool: WorkspaceTool,
         boldColorHex: String,
         pencilOnly: Bool,
+        appearanceTheme: AppAppearanceTheme = .light,
         viewport: Binding<CanvasViewport>,
         fitTrigger: Int,
         zoomAdjustTrigger: Int,
@@ -32,6 +34,7 @@ public struct InfiniteExamCanvasView: UIViewRepresentable {
         self.activeTool = activeTool
         self.boldColorHex = boldColorHex
         self.pencilOnly = pencilOnly
+        self.appearanceTheme = appearanceTheme
         self._viewport = viewport
         self.fitTrigger = fitTrigger
         self.zoomAdjustTrigger = zoomAdjustTrigger
@@ -53,7 +56,7 @@ public struct InfiniteExamCanvasView: UIViewRepresentable {
         scrollView.showsHorizontalScrollIndicator = true
         scrollView.showsVerticalScrollIndicator = true
         scrollView.contentInsetAdjustmentBehavior = .never
-        scrollView.backgroundColor = UIColor(patternImage: Self.makeGridTileImage())
+        scrollView.backgroundColor = UIColor(patternImage: Self.makeGridTileImage(theme: appearanceTheme))
 
         let initialHeight = max(3200.0, store.loadedPDF?.totalCanvasHeight ?? 3200.0)
         let containerSize = CGSize(width: 2400.0, height: CGFloat(initialHeight))
@@ -90,12 +93,14 @@ public struct InfiniteExamCanvasView: UIViewRepresentable {
         context.coordinator.pkCanvasView = pkCanvas
         context.coordinator.pinOverlayView = pinOverlay
 
+        context.coordinator.currentTheme = appearanceTheme
         context.coordinator.rebuildPaperCardsIfNeeded(store: store)
         context.coordinator.applyToolConfiguration(
             tool: activeTool,
             boldColorHex: boldColorHex,
             pencilOnly: pencilOnly,
-            locked: store.locked
+            locked: store.locked,
+            theme: appearanceTheme
         )
         context.coordinator.syncStrokesFromStore(store)
 
@@ -109,12 +114,14 @@ public struct InfiniteExamCanvasView: UIViewRepresentable {
         context.coordinator.parent = self
         let coord = context.coordinator
 
+        coord.applyThemeIfNeeded(appearanceTheme, store: store)
         coord.rebuildPaperCardsIfNeeded(store: store)
         coord.applyToolConfiguration(
             tool: activeTool,
             boldColorHex: boldColorHex,
             pencilOnly: pencilOnly,
-            locked: store.locked
+            locked: store.locked,
+            theme: appearanceTheme
         )
         coord.syncStrokesFromStore(store)
         coord.updateVisiblePDFTiles(store: store)
@@ -129,16 +136,17 @@ public struct InfiniteExamCanvasView: UIViewRepresentable {
         }
     }
 
-    private static func makeGridTileImage() -> UIImage {
+    private static func makeGridTileImage(theme: AppAppearanceTheme) -> UIImage {
+        let palette = AppTheme.palette(for: theme)
         let step: CGFloat = 24
         let format = UIGraphicsImageRendererFormat.default()
         format.scale = 2.0
         format.opaque = true
         let renderer = UIGraphicsImageRenderer(size: CGSize(width: step, height: step), format: format)
         return renderer.image { ctx in
-            AppTheme.canvasBgUI.setFill()
+            palette.canvasBgUI.setFill()
             ctx.fill(CGRect(x: 0, y: 0, width: step, height: step))
-            AppTheme.gridDotUI.setFill()
+            palette.gridDotUI.setFill()
             ctx.cgContext.fillEllipse(in: CGRect(x: 1, y: 1, width: 2, height: 2))
         }
     }
@@ -154,6 +162,7 @@ public struct InfiniteExamCanvasView: UIViewRepresentable {
 
         var lastFitTrigger: Int = 0
         var lastZoomAdjustTrigger: Int = 0
+        var currentTheme: AppAppearanceTheme = .light
 
         private var loadedPaperHash: String?
         private var loadedSessionId: String?
@@ -176,6 +185,22 @@ public struct InfiniteExamCanvasView: UIViewRepresentable {
             self.parent = parent
             super.init()
             self.pageCache.countLimit = 8
+        }
+
+        func applyThemeIfNeeded(_ theme: AppAppearanceTheme, store: SessionStore) {
+            guard theme != currentTheme else { return }
+            currentTheme = theme
+            let palette = AppTheme.palette(for: theme)
+            scrollView?.backgroundColor = UIColor(patternImage: InfiniteExamCanvasView.makeGridTileImage(theme: theme))
+            pinOverlayView?.updateAccentColor(palette.activeBgUI)
+            pageCache.removeAllObjects()
+            for iv in pageViews.values {
+                iv.backgroundColor = palette.paperCardBgUI
+                iv.layer.borderColor = palette.borderUI.cgColor
+                iv.image = nil
+            }
+            updateVisiblePDFTiles(store: store)
+            syncStrokesFromStore(store, forceRebuild: true)
         }
 
         func rebuildPaperCardsIfNeeded(store: SessionStore) {
@@ -202,15 +227,16 @@ public struct InfiniteExamCanvasView: UIViewRepresentable {
                 scrollView.zoomScale = prevZoom
             }
 
+            let palette = AppTheme.palette(for: currentTheme)
             if let slices = store.loadedPDF?.slices {
                 for slice in slices {
                     let iv = UIImageView(frame: slice.canvasCGRect)
-                    iv.backgroundColor = .white
+                    iv.backgroundColor = palette.paperCardBgUI
                     iv.contentMode = .scaleToFill
-                    iv.layer.borderColor = AppTheme.borderUI.cgColor
+                    iv.layer.borderColor = palette.borderUI.cgColor
                     iv.layer.borderWidth = 1.0
                     iv.layer.shadowColor = UIColor.black.cgColor
-                    iv.layer.shadowOpacity = 0.04
+                    iv.layer.shadowOpacity = currentTheme == .dark ? 0.28 : 0.04
                     iv.layer.shadowRadius = 6
                     iv.layer.shadowOffset = CGSize(width: 0, height: 2)
                     pdfHostView.addSubview(iv)
@@ -242,7 +268,7 @@ public struct InfiniteExamCanvasView: UIViewRepresentable {
                     let cacheKey = NSNumber(value: pageIndex)
                     if let cached = pageCache.object(forKey: cacheKey) {
                         if iv.image !== cached { iv.image = cached }
-                    } else if let img = PDFStripRenderer.renderSlice(document: paper.document, slice: slice, scale: renderScale) {
+                    } else if let img = PDFStripRenderer.renderSlice(document: paper.document, slice: slice, scale: renderScale, theme: currentTheme) {
                         pageCache.setObject(img, forKey: cacheKey)
                         iv.image = img
                     }
@@ -256,9 +282,11 @@ public struct InfiniteExamCanvasView: UIViewRepresentable {
             tool: WorkspaceTool,
             boldColorHex: String,
             pencilOnly: Bool,
-            locked: Bool
+            locked: Bool,
+            theme: AppAppearanceTheme
         ) {
             guard let scrollView, let pkCanvasView, let pinOverlayView else { return }
+            let palette = AppTheme.palette(for: theme)
 
             let isPin = (tool == .pinFloat)
             pinOverlayView.isHidden = !isPin
@@ -278,11 +306,11 @@ public struct InfiniteExamCanvasView: UIViewRepresentable {
 
             switch tool {
             case .fine:
-                pkCanvasView.tool = PKInkingTool(.pen, color: UIColor(hex: "#111827"), width: 1.8)
+                pkCanvasView.tool = PKInkingTool(.pen, color: palette.finePenUI, width: 1.8)
             case .bold:
-                pkCanvasView.tool = PKInkingTool(.pen, color: UIColor(hex: boldColorHex), width: 3.4)
+                pkCanvasView.tool = PKInkingTool(.pen, color: palette.boldColorUI(canonicalHex: boldColorHex), width: 3.4)
             case .highlighter:
-                pkCanvasView.tool = PKInkingTool(.marker, color: UIColor(hex: "#FACC15").withAlphaComponent(0.36), width: 14.0)
+                pkCanvasView.tool = PKInkingTool(.marker, color: UIColor(hex: "#FACC15").withAlphaComponent(palette.highlighterAlpha), width: 14.0)
             case .eraser:
                 pkCanvasView.tool = PKEraserTool(.vector)
             case .hand, .pinFloat:
@@ -290,13 +318,13 @@ public struct InfiniteExamCanvasView: UIViewRepresentable {
             }
         }
 
-        func syncStrokesFromStore(_ store: SessionStore) {
+        func syncStrokesFromStore(_ store: SessionStore, forceRebuild: Bool = false) {
             guard let pkCanvasView else { return }
             let storeActive = store.state.activeStrokes
             let storeIds = storeActive.map(\.strokeId)
             let trackedIds = trackedStrokes.map(\.strokeId)
 
-            if store.sessionId == loadedSessionId && storeIds == trackedIds {
+            if !forceRebuild && store.sessionId == loadedSessionId && storeIds == trackedIds {
                 return
             }
             loadedSessionId = store.sessionId
@@ -304,11 +332,12 @@ public struct InfiniteExamCanvasView: UIViewRepresentable {
             isSyncingFromStore = true
             defer { isSyncingFromStore = false }
 
+            let palette = AppTheme.palette(for: currentTheme)
             var rebuilt: [PKStroke] = []
             var nextTracked: [TrackedStroke] = []
             for rec in storeActive {
                 let style = store.strokeStyles[rec.strokeId] ?? PenSlot.fine.defaultStyle()
-                if let pkStroke = Self.buildPKStroke(from: rec, style: style) {
+                if let pkStroke = Self.buildPKStroke(from: rec, style: style, palette: palette) {
                     rebuilt.append(pkStroke)
                     nextTracked.append(Self.makeTracked(strokeId: rec.strokeId, stroke: pkStroke))
                 }
@@ -559,15 +588,10 @@ public struct InfiniteExamCanvasView: UIViewRepresentable {
             return out
         }
 
-        private static func buildPKStroke(from rec: ActiveStrokeRecord, style: StrokeStyleMeta) -> PKStroke? {
+        private static func buildPKStroke(from rec: ActiveStrokeRecord, style: StrokeStyleMeta, palette: ThemePalette) -> PKStroke? {
             guard !rec.samples.isEmpty else { return nil }
             let inkType: PKInk.InkType = (style.slot == "highlighter") ? .marker : .pen
-            let color: UIColor
-            if style.slot == "highlighter" {
-                color = UIColor(hex: "#FACC15").withAlphaComponent(0.36)
-            } else {
-                color = UIColor(hex: style.color)
-            }
+            let color = palette.displayUIColor(for: style)
             let ink = PKInk(inkType, color: color)
             let startSec = TimeInterval(rec.startTs) / 1000.0
             let creationDate = Date(timeIntervalSince1970: startSec)
@@ -581,7 +605,7 @@ public struct InfiniteExamCanvasView: UIViewRepresentable {
                     location: CGPoint(x: s.x, y: s.y),
                     timeOffset: offset,
                     size: CGSize(width: strokeWidth, height: strokeWidth),
-                    opacity: style.slot == "highlighter" ? 0.36 : 1.0,
+                    opacity: style.slot == "highlighter" ? CGFloat(palette.highlighterAlpha) : 1.0,
                     force: CGFloat(s.f ?? 1.0),
                     azimuth: CGFloat(s.azi ?? 0.0),
                     altitude: CGFloat(s.alt ?? .pi / 2.0)
@@ -612,6 +636,11 @@ public final class PinSelectionOverlayView: UIView {
         let pan = UIPanGestureRecognizer(target: self, action: #selector(handlePan(_:)))
         pan.maximumNumberOfTouches = 1
         addGestureRecognizer(pan)
+    }
+
+    func updateAccentColor(_ color: UIColor) {
+        shapeLayer.strokeColor = color.cgColor
+        shapeLayer.fillColor = color.withAlphaComponent(0.08).cgColor
     }
 
     required init?(coder: NSCoder) {

@@ -25,6 +25,7 @@ public struct BinaryExportDocument: FileDocument {
 public struct ExamWorkspaceView: View {
     @ObservedObject public var store: SessionStore
     @ObservedObject public var library: PaperLibrary
+    @ObservedObject public var themeSettings: ThemeSettings
 
     @State private var uiScalePreset: UIScalePreset = UIScalePreset.loadSaved()
     @State private var activeTool: WorkspaceTool = .fine
@@ -63,9 +64,14 @@ public struct ExamWorkspaceView: View {
     @State private var selectedModeDraft: ExamMode = .strictExam
     @State private var selectedMinutesDraft: Int = 120
 
-    public init(store: SessionStore, library: PaperLibrary) {
+    public init(store: SessionStore, library: PaperLibrary, themeSettings: ThemeSettings) {
         self.store = store
         self.library = library
+        self.themeSettings = themeSettings
+    }
+
+    private var palette: ThemePalette {
+        themeSettings.palette
     }
 
     public var body: some View {
@@ -88,7 +94,7 @@ public struct ExamWorkspaceView: View {
 
             penDockBar(scale: scale)
         }
-        .background(AppTheme.canvasBg.ignoresSafeArea())
+        .background(palette.canvasBg.ignoresSafeArea())
         .onAppear {
             setupLifecycle()
         }
@@ -149,7 +155,7 @@ public struct ExamWorkspaceView: View {
             )
         }
         .sheet(isPresented: $showAnswerCardSheet) {
-            OptionalAnswerCardSheet(store: store) { qid in
+            OptionalAnswerCardSheet(store: store, palette: palette) { qid in
                 let res = store.switchToQuestion(qid, isRollback: false)
                 if res.isOK {
                     flashStatus("已切换至 \(qid.uppercased())")
@@ -177,7 +183,7 @@ public struct ExamWorkspaceView: View {
         }
     }
 
-    // MARK: - 顶部固定命令栏（严格不随试卷状态增减元素）
+    // MARK: - 顶部固定命令栏（严格不随试卷状态增减元素，按钮定宽 0pt 防微移）
     private func topCommandBar(scale: CGFloat) -> some View {
         let iconSize = AppTheme.topIconSize(scale: scale)
         let btnHeight = 28.0 * scale
@@ -190,6 +196,7 @@ public struct ExamWorkspaceView: View {
                     label: "导入",
                     isActive: false,
                     iconSize: iconSize,
+                    fixedWidth: 58.0 * scale,
                     height: btnHeight,
                     fontSize: fontSize,
                     scale: scale
@@ -202,6 +209,7 @@ public struct ExamWorkspaceView: View {
                     label: "试卷库",
                     isActive: false,
                     iconSize: iconSize,
+                    fixedWidth: 72.0 * scale,
                     height: btnHeight,
                     fontSize: fontSize,
                     scale: scale
@@ -249,6 +257,7 @@ public struct ExamWorkspaceView: View {
                     label: "归位",
                     isActive: isOffCenter,
                     iconSize: iconSize,
+                    fixedWidth: 58.0 * scale,
                     height: btnHeight,
                     fontSize: fontSize,
                     scale: scale
@@ -262,6 +271,7 @@ public struct ExamWorkspaceView: View {
                     label: "分屏",
                     isActive: showSplitPane,
                     iconSize: iconSize,
+                    fixedWidth: 58.0 * scale,
                     height: btnHeight,
                     fontSize: fontSize,
                     scale: scale
@@ -274,6 +284,7 @@ public struct ExamWorkspaceView: View {
                     label: "浮窗",
                     isActive: activeTool == .pinFloat,
                     iconSize: iconSize,
+                    fixedWidth: 58.0 * scale,
                     height: btnHeight,
                     fontSize: fontSize,
                     scale: scale
@@ -291,7 +302,7 @@ public struct ExamWorkspaceView: View {
                     showMorePopover.toggle()
                 } label: {
                     HugeIconView(.more, size: iconSize)
-                        .foregroundColor(AppTheme.textPrimary)
+                        .foregroundColor(palette.textPrimary)
                         .frame(width: btnHeight, height: btnHeight)
                         .contentShape(Rectangle())
                 }
@@ -304,8 +315,8 @@ public struct ExamWorkspaceView: View {
         }
         .padding(.horizontal, 10)
         .frame(height: AppTheme.topBarHeight(scale: scale))
-        .background(AppTheme.surface)
-        .overlay(Rectangle().frame(height: 1).foregroundColor(AppTheme.border), alignment: .bottom)
+        .background(palette.surface)
+        .overlay(Rectangle().frame(height: 1).foregroundColor(palette.border), alignment: .bottom)
     }
 
     // MARK: - 中间画布与分屏舞台
@@ -314,17 +325,17 @@ public struct ExamWorkspaceView: View {
         if isLandscape {
             let leftW = max(240, min(stageSize.width - 260, stageSize.width * splitRatio))
             HStack(spacing: 0) {
-                ReferenceSplitPane(loadedPDF: store.loadedPDF) {
+                ReferenceSplitPane(loadedPDF: store.loadedPDF, appearanceTheme: themeSettings.theme) {
                     showSplitPane = false
                 }
                 .frame(width: leftW)
 
                 Rectangle()
-                    .fill(AppTheme.border)
+                    .fill(palette.border)
                     .frame(width: 8)
                     .overlay(
                         RoundedRectangle(cornerRadius: 2)
-                            .fill(AppTheme.textSecondary.opacity(0.45))
+                            .fill(palette.textSecondary.opacity(0.45))
                             .frame(width: 3, height: 34)
                     )
                     .gesture(
@@ -340,17 +351,17 @@ public struct ExamWorkspaceView: View {
         } else {
             let topH = max(180, min(stageSize.height - 220, stageSize.height * splitRatio))
             VStack(spacing: 0) {
-                ReferenceSplitPane(loadedPDF: store.loadedPDF) {
+                ReferenceSplitPane(loadedPDF: store.loadedPDF, appearanceTheme: themeSettings.theme) {
                     showSplitPane = false
                 }
                 .frame(height: topH)
 
                 Rectangle()
-                    .fill(AppTheme.border)
+                    .fill(palette.border)
                     .frame(height: 8)
                     .overlay(
                         RoundedRectangle(cornerRadius: 2)
-                            .fill(AppTheme.textSecondary.opacity(0.45))
+                            .fill(palette.textSecondary.opacity(0.45))
                             .frame(width: 34, height: 3)
                     )
                     .gesture(
@@ -373,6 +384,7 @@ public struct ExamWorkspaceView: View {
                 activeTool: activeTool,
                 boldColorHex: boldColorHex,
                 pencilOnly: pencilOnly,
+                appearanceTheme: themeSettings.theme,
                 viewport: $viewport,
                 fitTrigger: fitTrigger,
                 zoomAdjustTrigger: zoomAdjustTrigger,
@@ -399,7 +411,8 @@ public struct ExamWorkspaceView: View {
                 PinnedFloatOverlay(
                     card: $card,
                     paper: store.loadedPDF,
-                    stageSize: stageSize
+                    stageSize: stageSize,
+                    appearanceTheme: themeSettings.theme
                 ) {
                     floatCards.removeAll { $0.id == card.id }
                 }
@@ -410,12 +423,12 @@ public struct ExamWorkspaceView: View {
                     Spacer()
                     Text(statusText)
                         .font(.system(size: 11, weight: .medium))
-                        .foregroundColor(AppTheme.zinc900Foreground)
+                        .foregroundColor(palette.activeFg)
                         .padding(.horizontal, 10)
                         .padding(.vertical, 4)
-                        .background(AppTheme.zinc900)
+                        .background(palette.activeBg)
                         .cornerRadius(AppTheme.innerRadius)
-                        .shadow(color: Color.black.opacity(0.1), radius: 4, x: 0, y: 2)
+                        .shadow(color: Color.black.opacity(0.12), radius: 4, x: 0, y: 2)
                     Spacer()
                 }
                 .padding(.top, 10)
@@ -452,7 +465,7 @@ public struct ExamWorkspaceView: View {
                     icon: .finePen,
                     label: "细笔",
                     isActive: activeTool == .fine,
-                    tipColor: Color(hex: "#111827"),
+                    tipColor: palette.finePenColor,
                     iconSize: iconSize,
                     width: btnW,
                     height: btnH,
@@ -466,7 +479,7 @@ public struct ExamWorkspaceView: View {
                         icon: .boldPen,
                         label: "粗笔",
                         isActive: activeTool == .bold,
-                        tipColor: Color(hex: boldColorHex),
+                        tipColor: Color(uiColor: palette.boldColorUI(canonicalHex: boldColorHex)),
                         iconSize: iconSize,
                         width: btnW,
                         height: btnH,
@@ -476,19 +489,20 @@ public struct ExamWorkspaceView: View {
                     }
 
                     HStack(spacing: 4) {
-                        ForEach(CanvasConstants.boldPaletteHex, id: \.self) { hex in
+                        ForEach(Array(CanvasConstants.boldPaletteHex.enumerated()), id: \.offset) { idx, canonicalHex in
+                            let displayHex = palette.boldPaletteHex[idx]
                             Button {
-                                boldColorHex = hex
+                                boldColorHex = canonicalHex
                                 activeTool = .bold
                             } label: {
                                 Circle()
-                                    .fill(Color(hex: hex))
+                                    .fill(Color(hex: displayHex))
                                     .frame(width: 12, height: 12)
-                                    .overlay(Circle().stroke(Color.white, lineWidth: 1.5))
+                                    .overlay(Circle().stroke(palette.surface, lineWidth: 1.5))
                                     .overlay(
                                         Circle().stroke(
-                                            boldColorHex == hex ? AppTheme.zinc900 : AppTheme.border,
-                                            lineWidth: boldColorHex == hex ? 1.5 : 1
+                                            boldColorHex == canonicalHex ? palette.activeBg : palette.border,
+                                            lineWidth: boldColorHex == canonicalHex ? 1.5 : 1
                                         )
                                     )
                             }
@@ -497,11 +511,11 @@ public struct ExamWorkspaceView: View {
                     }
                     .padding(.horizontal, 5)
                     .padding(.vertical, 4)
-                    .background(AppTheme.muted)
+                    .background(palette.muted)
                     .cornerRadius(AppTheme.innerRadius)
                     .overlay(
                         RoundedRectangle(cornerRadius: AppTheme.innerRadius)
-                            .stroke(AppTheme.border, lineWidth: 1)
+                            .stroke(palette.border, lineWidth: 1)
                     )
                 }
 
@@ -532,7 +546,7 @@ public struct ExamWorkspaceView: View {
                 }
 
                 Rectangle()
-                    .fill(AppTheme.border)
+                    .fill(palette.border)
                     .frame(width: 1, height: 26.0 * scale)
                     .padding(.horizontal, 2.0 * scale)
 
@@ -558,8 +572,8 @@ public struct ExamWorkspaceView: View {
             Spacer(minLength: 4)
         }
         .frame(height: AppTheme.bottomBarHeight(scale: scale))
-        .background(AppTheme.surface)
-        .overlay(Rectangle().frame(height: 1).foregroundColor(AppTheme.border), alignment: .top)
+        .background(palette.surface)
+        .overlay(Rectangle().frame(height: 1).foregroundColor(palette.border), alignment: .top)
     }
 
     // MARK: - Popover 弹窗
@@ -567,7 +581,7 @@ public struct ExamWorkspaceView: View {
         VStack(alignment: .leading, spacing: 12) {
             Text("模考模式与交卷")
                 .font(.system(size: 13, weight: .semibold))
-                .foregroundColor(AppTheme.textPrimary)
+                .foregroundColor(palette.textPrimary)
 
             Picker("模式", selection: $selectedModeDraft) {
                 ForEach(ExamMode.allCases, id: \.self) { m in
@@ -584,7 +598,7 @@ public struct ExamWorkspaceView: View {
                 HStack {
                     Text("限时")
                         .font(.system(size: 12))
-                        .foregroundColor(AppTheme.textSecondary)
+                        .foregroundColor(palette.textSecondary)
                     Spacer()
                     ForEach([60, 90, 120], id: \.self) { mins in
                         Button("\(mins)m") {
@@ -592,7 +606,7 @@ public struct ExamWorkspaceView: View {
                             store.configureMode(selectedModeDraft, minutes: mins)
                         }
                         .buttonStyle(.bordered)
-                        .tint(selectedMinutesDraft == mins ? AppTheme.zinc900 : AppTheme.textSecondary)
+                        .tint(selectedMinutesDraft == mins ? palette.activeBg : palette.textSecondary)
                     }
                 }
             }
@@ -611,7 +625,7 @@ public struct ExamWorkspaceView: View {
                             .frame(maxWidth: .infinity)
                     }
                     .buttonStyle(.borderedProminent)
-                    .tint(AppTheme.zinc900)
+                    .tint(palette.activeBg)
                 } else if !store.ended {
                     Button(role: .destructive) {
                         _ = store.end(reason: .manual)
@@ -628,20 +642,45 @@ public struct ExamWorkspaceView: View {
                 } else {
                     Text("本场已交卷（只读锁定）")
                         .font(.system(size: 12))
-                        .foregroundColor(AppTheme.textSecondary)
+                        .foregroundColor(palette.textSecondary)
                 }
             }
         }
         .padding(14)
         .frame(width: 290)
+        .background(palette.surface)
     }
 
     private var morePopoverContent: some View {
         VStack(alignment: .leading, spacing: 12) {
             VStack(alignment: .leading, spacing: 6) {
+                Text("护眼主题（白天 / 米黄 / 黑夜）")
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundColor(palette.textSecondary)
+                HStack(spacing: 6) {
+                    ForEach(AppAppearanceTheme.allCases) { item in
+                        Button {
+                            themeSettings.theme = item
+                        } label: {
+                            Text(item.label)
+                                .font(.system(size: 12, weight: .medium))
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 6)
+                                .foregroundColor(themeSettings.theme == item ? palette.activeFg : palette.textPrimary)
+                                .background(themeSettings.theme == item ? palette.activeBg : palette.muted)
+                                .cornerRadius(AppTheme.innerRadius)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+
+            Divider()
+
+            VStack(alignment: .leading, spacing: 6) {
                 Text("界面比例（极小 / 紧凑 / 标准）")
                     .font(.system(size: 11.5, weight: .semibold))
-                    .foregroundColor(AppTheme.textSecondary)
+                    .foregroundColor(palette.textSecondary)
                 HStack(spacing: 6) {
                     ForEach(UIScalePreset.allCases) { preset in
                         Button {
@@ -652,8 +691,8 @@ public struct ExamWorkspaceView: View {
                                 .font(.system(size: 12, weight: .medium))
                                 .frame(maxWidth: .infinity)
                                 .padding(.vertical, 6)
-                                .foregroundColor(uiScalePreset == preset ? AppTheme.zinc900Foreground : AppTheme.textPrimary)
-                                .background(uiScalePreset == preset ? AppTheme.zinc900 : AppTheme.muted)
+                                .foregroundColor(uiScalePreset == preset ? palette.activeFg : palette.textPrimary)
+                                .background(uiScalePreset == preset ? palette.activeBg : palette.muted)
                                 .cornerRadius(AppTheme.innerRadius)
                         }
                         .buttonStyle(.plain)
@@ -666,6 +705,7 @@ public struct ExamWorkspaceView: View {
             HStack {
                 Text("画布缩放")
                     .font(.system(size: 12.5))
+                    .foregroundColor(palette.textPrimary)
                 Spacer()
                 Button("-") {
                     requestedZoom = CanvasCoords.clampZoom(viewport.zoom - 0.2)
@@ -686,7 +726,8 @@ public struct ExamWorkspaceView: View {
 
             Toggle("仅 Apple Pencil 写（笔指分离）", isOn: $pencilOnly)
                 .font(.system(size: 12.5))
-                .tint(AppTheme.zinc900)
+                .foregroundColor(palette.textPrimary)
+                .tint(palette.activeBg)
 
             Divider()
 
@@ -719,10 +760,11 @@ public struct ExamWorkspaceView: View {
             Text(String(format: "视口缩放 %.2fx · 事件 %d 条 · 激活笔迹 %d", viewport.zoom, store.events.count, store.state.activeStrokes.count))
                 .font(.system(size: 11))
                 .monospacedDigit()
-                .foregroundColor(AppTheme.textSecondary)
+                .foregroundColor(palette.textSecondary)
         }
         .padding(14)
         .frame(width: 280)
+        .background(palette.surface)
     }
 
     // MARK: - 小组件辅助
@@ -731,6 +773,7 @@ public struct ExamWorkspaceView: View {
         label: String,
         isActive: Bool,
         iconSize: CGFloat,
+        fixedWidth: CGFloat,
         height: CGFloat,
         fontSize: CGFloat,
         scale: CGFloat,
@@ -741,11 +784,11 @@ public struct ExamWorkspaceView: View {
                 HugeIconView(icon, size: iconSize)
                 Text(label)
                     .font(.system(size: fontSize, weight: .medium))
+                    .lineLimit(1)
             }
-            .foregroundColor(isActive ? AppTheme.zinc900Foreground : AppTheme.textPrimary)
-            .padding(.horizontal, 8.0 * scale)
-            .frame(height: height)
-            .background(isActive ? AppTheme.zinc900 : Color.clear)
+            .foregroundColor(isActive ? palette.activeFg : palette.textPrimary)
+            .frame(width: fixedWidth, height: height)
+            .background(isActive ? palette.activeBg : Color.clear)
             .cornerRadius(AppTheme.innerRadius)
         }
         .buttonStyle(.plain)
@@ -775,12 +818,12 @@ public struct ExamWorkspaceView: View {
                     Circle()
                         .fill(tipColor)
                         .frame(width: 5, height: 5)
-                        .overlay(Circle().stroke(Color.white.opacity(0.8), lineWidth: 1))
+                        .overlay(Circle().stroke(palette.surface.opacity(0.85), lineWidth: 1))
                         .padding(4)
                 }
             }
-            .foregroundColor(isActive ? AppTheme.zinc900Foreground : AppTheme.textPrimary)
-            .background(isActive ? AppTheme.zinc900 : Color.clear)
+            .foregroundColor(isActive ? palette.activeFg : palette.textPrimary)
+            .background(isActive ? palette.activeBg : Color.clear)
             .cornerRadius(AppTheme.innerRadius)
         }
         .buttonStyle(.plain)
@@ -788,7 +831,7 @@ public struct ExamWorkspaceView: View {
 
     private func hairlineSep(scale: CGFloat) -> some View {
         Rectangle()
-            .fill(AppTheme.border)
+            .fill(palette.border)
             .frame(width: 1, height: 18.0 * scale)
             .padding(.horizontal, 3)
     }
@@ -808,10 +851,10 @@ public struct ExamWorkspaceView: View {
                     .font(.system(size: 12.5, weight: .medium))
                 Spacer()
             }
-            .foregroundColor(isDestructive ? AppTheme.destructive : AppTheme.textPrimary)
+            .foregroundColor(isDestructive ? AppTheme.destructive : palette.textPrimary)
             .padding(.vertical, 6)
             .padding(.horizontal, 8)
-            .background(AppTheme.muted)
+            .background(palette.muted)
             .cornerRadius(AppTheme.innerRadius)
         }
         .buttonStyle(.plain)
@@ -820,19 +863,19 @@ public struct ExamWorkspaceView: View {
     private var timerForegroundColor: Color {
         if store.locked || store.ended { return AppTheme.destructive }
         if store.startTs != nil && !store.isWithinTimeLimit() { return AppTheme.overtimeText }
-        return AppTheme.textPrimary
+        return palette.textPrimary
     }
 
     private var timerBackgroundColor: Color {
         if store.locked || store.ended { return AppTheme.lockedBg }
         if store.startTs != nil && !store.isWithinTimeLimit() { return AppTheme.overtimeBg }
-        return AppTheme.muted
+        return palette.muted
     }
 
     private var timerBorderColor: Color {
         if store.locked || store.ended { return AppTheme.lockedBorder }
         if store.startTs != nil && !store.isWithinTimeLimit() { return AppTheme.overtimeBorder }
-        return AppTheme.border
+        return palette.border
     }
 
     // MARK: - 业务与文件导入导出逻辑
@@ -1086,6 +1129,7 @@ public struct ExamWorkspaceView: View {
 // MARK: - 可选答题卡弹窗（默认关闭，支持 1–135 扩展与回退）
 private struct OptionalAnswerCardSheet: View {
     @ObservedObject var store: SessionStore
+    let palette: ThemePalette
     let onSelectQuestion: (String) -> Void
     @Environment(\.dismiss) private var dismiss
 
@@ -1095,6 +1139,7 @@ private struct OptionalAnswerCardSheet: View {
                 HStack(spacing: 8) {
                     Text("当前：\(store.activeQuestionId.uppercased())")
                         .font(.system(size: 13, weight: .semibold))
+                        .foregroundColor(palette.textPrimary)
                     Spacer()
                     ForEach(AnswerOption.allCases, id: \.self) { opt in
                         let selected = store.state.answers[store.activeQuestionId] == opt
@@ -1104,8 +1149,8 @@ private struct OptionalAnswerCardSheet: View {
                         .font(.system(size: 12, weight: .semibold))
                         .padding(.horizontal, 10)
                         .padding(.vertical, 6)
-                        .foregroundColor(selected ? AppTheme.zinc900Foreground : AppTheme.textPrimary)
-                        .background(selected ? AppTheme.zinc900 : AppTheme.muted)
+                        .foregroundColor(selected ? palette.activeFg : palette.textPrimary)
+                        .background(selected ? palette.activeBg : palette.muted)
                         .cornerRadius(AppTheme.innerRadius)
                     }
                 }
@@ -1128,10 +1173,10 @@ private struct OptionalAnswerCardSheet: View {
                                 }
                                 .frame(maxWidth: .infinity)
                                 .padding(.vertical, 6)
-                                .foregroundColor(isCur ? AppTheme.zinc900Foreground : AppTheme.textPrimary)
-                                .background(isCur ? AppTheme.zinc900 : (ans != nil ? AppTheme.muted : AppTheme.surface))
+                                .foregroundColor(isCur ? palette.activeFg : palette.textPrimary)
+                                .background(isCur ? palette.activeBg : (ans != nil ? palette.muted : palette.surface))
                                 .cornerRadius(AppTheme.innerRadius)
-                                .overlay(RoundedRectangle(cornerRadius: AppTheme.innerRadius).stroke(AppTheme.border, lineWidth: 1))
+                                .overlay(RoundedRectangle(cornerRadius: AppTheme.innerRadius).stroke(palette.border, lineWidth: 1))
                             }
                             .buttonStyle(.plain)
                         }

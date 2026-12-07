@@ -1,4 +1,5 @@
 import XCTest
+import UIKit
 @testable import ExamPad
 
 final class SessionStoreTests: XCTestCase {
@@ -267,5 +268,85 @@ final class SessionStoreTests: XCTestCase {
         let zipAscii = String(decoding: zipData, as: UTF8.self)
         XCTAssertTrue(zipAscii.contains("session.json"))
         XCTAssertTrue(zipAscii.contains("events.jsonl"))
+    }
+
+    // v1.1 护眼三主题持久化 + 米黄暖纸 / 黑夜 PDF 柔和黑白互换渲染验证
+    @MainActor
+    func testAppearanceThemePersistenceAndPDFRendering() throws {
+        let suiteName = "exampad_theme_test_\(UUID().uuidString)"
+        guard let defaults = UserDefaults(suiteName: suiteName) else {
+            XCTFail("无法创建隔离 UserDefaults")
+            return
+        }
+        defer {
+            defaults.removePersistentDomain(forName: suiteName)
+        }
+
+        XCTAssertEqual(AppAppearanceTheme.loadSaved(defaults: defaults), .light)
+        AppAppearanceTheme.dark.save(to: defaults)
+        XCTAssertEqual(AppAppearanceTheme.loadSaved(defaults: defaults), .dark)
+        AppAppearanceTheme.cream.save(to: defaults)
+        XCTAssertEqual(AppAppearanceTheme.loadSaved(defaults: defaults), .cream)
+
+        let pdfData = MockExamPDFGenerator.generateMockPaperData()
+        guard let paper = PDFStripRenderer.loadPaper(pdfData: pdfData, title: "主题样卷.pdf"),
+              let firstSlice = paper.slices.first else {
+            XCTFail("模拟 PDF 加载失败")
+            return
+        }
+
+        guard let lightImg = PDFStripRenderer.renderSlice(document: paper.document, slice: firstSlice, scale: 1.0, theme: .light),
+              let creamImg = PDFStripRenderer.renderSlice(document: paper.document, slice: firstSlice, scale: 1.0, theme: .cream),
+              let darkImg = PDFStripRenderer.renderSlice(document: paper.document, slice: firstSlice, scale: 1.0, theme: .dark) else {
+            XCTFail("主题 PDF 切片渲染失败")
+            return
+        }
+
+        let lightStats = try sampleRGBStats(of: lightImg)
+        let creamStats = try sampleRGBStats(of: creamImg)
+        let darkStats = try sampleRGBStats(of: darkImg)
+
+        // 白天模式整体高亮白纸；米黄模式纸底暖黄 R > B；黑夜模式深炭底亮度远低于白天
+        XCTAssertGreaterThan(lightStats.meanLuma, 200.0)
+        XCTAssertGreaterThan(creamStats.meanR, creamStats.meanB + 8.0)
+        XCTAssertLessThan(darkStats.meanLuma, 70.0)
+        XCTAssertLessThan(darkStats.meanLuma, lightStats.meanLuma - 140.0)
+    }
+
+    private func sampleRGBStats(of image: UIImage) throws -> (meanR: Double, meanG: Double, meanB: Double, meanLuma: Double) {
+        guard let cg = image.cgImage else {
+            throw NSError(domain: "ExamPadTests", code: 1)
+        }
+        let w = cg.width
+        let h = cg.height
+        var raw = [UInt8](repeating: 0, count: w * h * 4)
+        let colorSpace = CGColorSpaceCreateDeviceRGB()
+        guard let ctx = CGContext(
+            data: &raw,
+            width: w,
+            height: h,
+            bitsPerComponent: 8,
+            bytesPerRow: w * 4,
+            space: colorSpace,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ) else {
+            throw NSError(domain: "ExamPadTests", code: 2)
+        }
+        ctx.draw(cg, in: CGRect(x: 0, y: 0, width: w, height: h))
+
+        var sumR = 0.0, sumG = 0.0, sumB = 0.0, count = 0.0
+        for y in stride(from: 8, to: h, by: 16) {
+            for x in stride(from: 8, to: w, by: 16) {
+                let idx = (y * w + x) * 4
+                sumR += Double(raw[idx])
+                sumG += Double(raw[idx + 1])
+                sumB += Double(raw[idx + 2])
+                count += 1.0
+            }
+        }
+        let r = sumR / count
+        let g = sumG / count
+        let b = sumB / count
+        return (r, g, b, 0.299 * r + 0.587 * g + 0.114 * b)
     }
 }

@@ -40,8 +40,112 @@ public enum UIScalePreset: String, CaseIterable, Codable, Identifiable {
     }
 }
 
+/// 护眼三主题：白天（默认）、米黄（暖纸）、黑夜（PDF 柔和黑白互换）
+public enum AppAppearanceTheme: String, CaseIterable, Codable, Identifiable, Sendable {
+    case light
+    case cream
+    case dark
+
+    public var id: String { rawValue }
+
+    public var label: String {
+        switch self {
+        case .light: return "白天"
+        case .cream: return "米黄"
+        case .dark: return "黑夜"
+        }
+    }
+
+    private static let storageKey = "exam_pad_appearance_theme_v1"
+
+    public static func loadSaved(defaults: UserDefaults = .standard) -> AppAppearanceTheme {
+        guard let raw = defaults.string(forKey: storageKey),
+              let theme = AppAppearanceTheme(rawValue: raw) else {
+            return .light
+        }
+        return theme
+    }
+
+    public func save(to defaults: UserDefaults = .standard) {
+        defaults.set(rawValue, forKey: Self.storageKey)
+    }
+}
+
+/// 主题可观察状态容器，确保 App 顶层状态栏配色与所有工作区组件同步刷新
+@MainActor
+public final class ThemeSettings: ObservableObject {
+    @Published public var theme: AppAppearanceTheme {
+        didSet {
+            theme.save()
+        }
+    }
+
+    public init(theme: AppAppearanceTheme = AppAppearanceTheme.loadSaved()) {
+        self.theme = theme
+    }
+
+    public var palette: ThemePalette {
+        AppTheme.palette(for: theme)
+    }
+}
+
+/// 护眼三套精确色板（shadcn/ui New York / Zinc 体系扩展）
+public struct ThemePalette: Sendable {
+    public let theme: AppAppearanceTheme
+    public let canvasBgHex: String
+    public let gridDotHex: String
+    public let surfaceHex: String
+    public let mutedHex: String
+    public let borderHex: String
+    public let textPrimaryHex: String
+    public let textSecondaryHex: String
+    public let activeBgHex: String
+    public let activeFgHex: String
+    public let paperCardBgHex: String
+    public let finePenHex: String
+    public let boldPaletteHex: [String]
+    public let highlighterAlpha: Double
+
+    public var canvasBg: Color { Color(hex: canvasBgHex) }
+    public var canvasBgUI: UIColor { UIColor(hex: canvasBgHex) }
+    public var gridDotUI: UIColor { UIColor(hex: gridDotHex) }
+    public var surface: Color { Color(hex: surfaceHex) }
+    public var surfaceUI: UIColor { UIColor(hex: surfaceHex) }
+    public var muted: Color { Color(hex: mutedHex) }
+    public var border: Color { Color(hex: borderHex) }
+    public var borderUI: UIColor { UIColor(hex: borderHex) }
+    public var textPrimary: Color { Color(hex: textPrimaryHex) }
+    public var textSecondary: Color { Color(hex: textSecondaryHex) }
+    public var activeBg: Color { Color(hex: activeBgHex) }
+    public var activeBgUI: UIColor { UIColor(hex: activeBgHex) }
+    public var activeFg: Color { Color(hex: activeFgHex) }
+    public var paperCardBg: Color { Color(hex: paperCardBgHex) }
+    public var paperCardBgUI: UIColor { UIColor(hex: paperCardBgHex) }
+    public var finePenColor: Color { Color(hex: finePenHex) }
+    public var finePenUI: UIColor { UIColor(hex: finePenHex) }
+
+    public func boldColorUI(canonicalHex: String) -> UIColor {
+        if let idx = CanvasConstants.boldPaletteHex.firstIndex(where: { $0.caseInsensitiveCompare(canonicalHex) == .orderedSame }),
+           idx < boldPaletteHex.count {
+            return UIColor(hex: boldPaletteHex[idx])
+        }
+        return UIColor(hex: canonicalHex)
+    }
+
+    public func displayUIColor(for style: StrokeStyleMeta) -> UIColor {
+        switch style.slot {
+        case "highlighter":
+            return UIColor(hex: "#FACC15").withAlphaComponent(highlighterAlpha)
+        case "bold":
+            return boldColorUI(canonicalHex: style.color)
+        default:
+            return finePenUI
+        }
+    }
+}
+
 public enum AppTheme {
-    // shadcn/ui New York / Zinc 黑白灰精确色板
+    // 默认白天色板兼容常量
     public static let canvasBg = Color(hex: "#FAFAFA")
     public static let canvasBgUI = UIColor(hex: "#FAFAFA")
     public static let gridDotUI = UIColor(hex: "#E4E4E7")
@@ -61,6 +165,62 @@ public enum AppTheme {
     public static let overtimeText = Color(hex: "#B45309")
     public static let lockedBg = Color(hex: "#FEE2E2")
     public static let lockedBorder = Color(hex: "#FCA5A5")
+
+    public static func palette(for theme: AppAppearanceTheme) -> ThemePalette {
+        switch theme {
+        case .light:
+            return ThemePalette(
+                theme: .light,
+                canvasBgHex: "#FAFAFA",
+                gridDotHex: "#E4E4E7",
+                surfaceHex: "#FFFFFF",
+                mutedHex: "#F4F4F5",
+                borderHex: "#E4E4E7",
+                textPrimaryHex: "#09090B",
+                textSecondaryHex: "#71717A",
+                activeBgHex: "#18181B",
+                activeFgHex: "#FAFAFA",
+                paperCardBgHex: "#FFFFFF",
+                finePenHex: "#111827",
+                boldPaletteHex: ["#1d4ed8", "#dc2626", "#111827"],
+                highlighterAlpha: 0.36
+            )
+        case .cream:
+            return ThemePalette(
+                theme: .cream,
+                canvasBgHex: "#EFE6D5",
+                gridDotHex: "#DDD0B8",
+                surfaceHex: "#F7F1E3",
+                mutedHex: "#ECE3CE",
+                borderHex: "#DFD3BA",
+                textPrimaryHex: "#2C261E",
+                textSecondaryHex: "#6E6353",
+                activeBgHex: "#2C261E",
+                activeFgHex: "#FAF5EA",
+                paperCardBgHex: "#FBF6E9",
+                finePenHex: "#231F1A",
+                boldPaletteHex: ["#1d4ed8", "#dc2626", "#231F1A"],
+                highlighterAlpha: 0.36
+            )
+        case .dark:
+            return ThemePalette(
+                theme: .dark,
+                canvasBgHex: "#09090B",
+                gridDotHex: "#27272A",
+                surfaceHex: "#18181B",
+                mutedHex: "#27272A",
+                borderHex: "#3F3F46",
+                textPrimaryHex: "#FAFAFA",
+                textSecondaryHex: "#A1A1AA",
+                activeBgHex: "#FAFAFA",
+                activeFgHex: "#09090B",
+                paperCardBgHex: "#171719",
+                finePenHex: "#E4E4E7",
+                boldPaletteHex: ["#60A5FA", "#F87171", "#F4F4F5"],
+                highlighterAlpha: 0.32
+            )
+        }
+    }
 
     public static let outerRadius: CGFloat = 10
     public static let innerRadius: CGFloat = 6
