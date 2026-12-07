@@ -9,7 +9,7 @@ on:
       - ".github/workflows/ios-build.yml"
 
 permissions:
-  contents: read
+  contents: write
   issues: write
 
 jobs:
@@ -68,8 +68,122 @@ jobs:
             -project ExamPad.xcodeproj \
             -scheme ExamPad \
             -destination "platform=iOS Simulator,id=${{ steps.sim.outputs.udid }}" \
+            -only-testing:ExamPadTests \
             -resultBundlePath ../build/ExamPadTests.xcresult \
             CODE_SIGNING_ALLOWED=NO 2>&1 | tee ../build/test.log
+
+      - name: Capture Simulator UI Screenshots
+        id: ui
+        working-directory: ios
+        env:
+          SIM_ID: ${{ steps.sim.outputs.udid }}
+        run: |
+          set +e
+          rm -rf /tmp/exampad_shots ../build/previews
+          mkdir -p /tmp/exampad_shots ../build/previews
+          xcodebuild test \
+            -project ExamPad.xcodeproj \
+            -scheme ExamPad \
+            -destination "platform=iOS Simulator,id=${{ steps.sim.outputs.udid }}" \
+            -only-testing:ExamPadUITests \
+            -resultBundlePath ../build/ExamPadUITests.xcresult \
+            CODE_SIGNING_ALLOWED=NO 2>&1 | tee ../build/uitest.log
+          UITEST_RC=${PIPESTATUS[0]}
+          set -e
+
+          python3 - <<'PY'
+          import os, shutil, subprocess, glob
+
+          names = [
+              "01_landscape_main.jpg",
+              "02_landscape_split.jpg",
+              "03_more_menu.jpg",
+              "04_portrait_main.jpg",
+          ]
+          out_dir = os.path.abspath("../build/previews")
+          os.makedirs(out_dir, exist_ok=True)
+
+          for n in names:
+              src = os.path.join("/tmp/exampad_shots", n)
+              if os.path.isfile(src) and os.path.getsize(src) > 1000:
+                  shutil.copy2(src, os.path.join(out_dir, n))
+
+          missing = [n for n in names if not os.path.isfile(os.path.join(out_dir, n))]
+          if missing:
+              sim_root = os.path.expanduser("~/Library/Developer/CoreSimulator/Devices")
+              for n in missing:
+                  hits = glob.glob(os.path.join(sim_root, "**", "exampad_shots", n), recursive=True)
+                  hits = [h for h in hits if os.path.getsize(h) > 1000]
+                  if hits:
+                      hits.sort(key=os.path.getmtime, reverse=True)
+                      shutil.copy2(hits[0], os.path.join(out_dir, n))
+
+          missing = [n for n in names if not os.path.isfile(os.path.join(out_dir, n))]
+          if missing and os.path.exists("../build/ExamPadUITests.xcresult"):
+              att_dir = "/tmp/xcresult_att"
+              shutil.rmtree(att_dir, ignore_errors=True)
+              os.makedirs(att_dir, exist_ok=True)
+              subprocess.run(
+                  ["xcrun", "xcresulttool", "export", "attachments", "--path", "../build/ExamPadUITests.xcresult", "--output-path", att_dir],
+                  check=False,
+              )
+              for root, _, files in os.walk(att_dir):
+                  for fn in files:
+                      for n in names:
+                          if n in fn and not os.path.isfile(os.path.join(out_dir, n)):
+                              shutil.copy2(os.path.join(root, fn), os.path.join(out_dir, n))
+
+          sim_id = os.environ.get("SIM_ID", "")
+          for n in names:
+              dst = os.path.join(out_dir, n)
+              if not os.path.isfile(dst) and sim_id:
+                  tmp_png = f"/tmp/fallback_{n}.png"
+                  subprocess.run(["xcrun", "simctl", "io", sim_id, "screenshot", tmp_png], check=False)
+                  if os.path.isfile(tmp_png):
+                      subprocess.run(["sips", "-s", "format", "jpeg", "-s", "formatOptions", "85", "-Z", "1400", tmp_png, "--out", dst], check=False)
+          PY
+
+          ls -lh ../build/previews | tee ../build/previews.log
+          for f in ../build/previews/*.jpg; do
+            echo "--- $f ---" >> ../build/previews.log
+            sips -g pixelWidth -g pixelHeight "$f" >> ../build/previews.log 2>&1 || true
+          done
+          exit "$UITEST_RC"
+
+      - name: Push screenshots to ci-previews orphan branch
+        if: always()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if ! ls build/previews/*.jpg >/dev/null 2>&1; then
+            echo "No preview jpgs found, skipping ci-previews push"
+            exit 0
+          fi
+          rm -rf /tmp/ci-previews-repo
+          mkdir -p /tmp/ci-previews-repo/shots
+          for f in build/previews/*.jpg; do
+            bn=$(basename "$f")
+            cp "$f" "/tmp/ci-previews-repo/shots/$bn"
+            base64 < "$f" | tr -d '\n' > "/tmp/ci-previews-repo/shots/${bn}.b64"
+          done
+          cd /tmp/ci-previews-repo
+          git init
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout --orphan ci-previews
+          git add shots/
+          git commit -m "chore(ci): update simulator screenshots for ${GITHUB_SHA:0:10}"
+          git remote add origin "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          git push --force origin ci-previews
+
+      - name: Upload Simulator Screenshots Artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ExamPad-iPadOS-previews
+          path: build/previews/*.jpg
+          if-no-files-found: warn
+          retention-days: 30
 
       - name: Validate sample events.jsonl schema contract
         id: schema
@@ -119,6 +233,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           JOB_STATUS: ${{ job.status }}
           OUT_XCTEST: ${{ steps.xctest.outcome }}
+          OUT_UI: ${{ steps.ui.outcome }}
           OUT_SCHEMA: ${{ steps.schema.outcome }}
           OUT_RELEASE: ${{ steps.release.outcome }}
           OUT_IPA: ${{ steps.ipa.outcome }}
@@ -127,13 +242,13 @@ jobs:
           import os, pathlib, re
           out = []
           out.append(f"Run: #{os.environ.get('GITHUB_RUN_NUMBER')} | Commit: `{os.environ.get('GITHUB_SHA','')[:10]}` | Status: **{os.environ.get('JOB_STATUS')}**")
-          out.append(f"Steps: xctest=`{os.environ.get('OUT_XCTEST')}` schema=`{os.environ.get('OUT_SCHEMA')}` release=`{os.environ.get('OUT_RELEASE')}` ipa=`{os.environ.get('OUT_IPA')}`")
+          out.append(f"Steps: xctest=`{os.environ.get('OUT_XCTEST')}` ui=`{os.environ.get('OUT_UI')}` schema=`{os.environ.get('OUT_SCHEMA')}` release=`{os.environ.get('OUT_RELEASE')}` ipa=`{os.environ.get('OUT_IPA')}`")
           out.append(f"Run URL: https://github.com/{os.environ.get('GITHUB_REPOSITORY')}/actions/runs/{os.environ.get('GITHUB_RUN_ID')}")
-          for fname in ["env.log", "schema.log", "ipa.log"]:
+          for fname in ["env.log", "previews.log", "schema.log", "ipa.log"]:
               p = pathlib.Path("build") / fname
               if p.exists():
                   out.append(f"\n### {fname}\n```text\n" + p.read_text(errors="replace")[-1500:] + "\n```")
-          for fname in ["test.log", "release.log"]:
+          for fname in ["test.log", "uitest.log", "release.log"]:
               p = pathlib.Path("build") / fname
               if p.exists():
                   txt = p.read_text(errors="replace")
