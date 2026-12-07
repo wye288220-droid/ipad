@@ -49,6 +49,7 @@ public enum StrokeOverlayRenderer {
 
             if let rendered = renderSingleSlice(
                 document: paper.document,
+                slices: paper.slices,
                 slice: slice,
                 strokes: pageStrokes,
                 hotspots: pageHotspots,
@@ -59,6 +60,53 @@ public enum StrokeOverlayRenderer {
             }
         }
         return results
+    }
+
+    /// 渲染画布上局部框选区域（含原题与周边草稿的时间着色笔迹及擦除热区），供原位 AI 复盘与多轮对话使用
+    public static func renderRegionOverlay(
+        paper: LoadedPDFPaper?,
+        canvasRect: CGRect,
+        summary: ExamAnalyticsSummary,
+        questionLabel: String = "框选题目"
+    ) -> RenderedOverlayPage? {
+        guard let paper, !paper.slices.isEmpty, canvasRect.width > 10, canvasRect.height > 10 else {
+            return nil
+        }
+        let targetRect = canvasRect.insetBy(dx: -36, dy: -28)
+        let regionStrokes = summary.strokesInScope.filter { item in
+            item.samples.contains { s in
+                targetRect.contains(CGPoint(x: s.x, y: s.y))
+            }
+        }
+        let regionHotspots = summary.eraseHotspots.filter { hs in
+            hs.cgRect.intersects(targetRect)
+        }
+        let activeStrokes = summary.strokesInScope.filter { !$0.isErased && !$0.isUndone }
+        let minTs = activeStrokes.map(\.startTs).min() ?? 0
+        let maxTs = activeStrokes.map(\.startTs).max() ?? minTs
+
+        guard let (img, jpeg) = renderCanvasWindow(
+            document: paper.document,
+            slices: paper.slices,
+            renderCanvasRect: targetRect,
+            strokes: regionStrokes,
+            hotspots: regionHotspots,
+            minActiveTs: minTs,
+            maxActiveTs: maxTs,
+            legendTitle: questionLabel
+        ) else {
+            return nil
+        }
+        let matchedPage = paper.slices.first(where: { $0.canvasCGRect.intersects(targetRect) })?.block.pageIndex ?? 1
+        return RenderedOverlayPage(
+            id: "overlay_region_\(matchedPage)_\(Int(targetRect.minY))",
+            pageIndex: matchedPage,
+            image: img,
+            jpegData: jpeg,
+            activeStrokeCount: regionStrokes.filter { !$0.isErased && !$0.isUndone }.count,
+            erasedStrokeCount: regionStrokes.filter { $0.isErased && !$0.isUndone }.count,
+            hotspotCount: regionHotspots.count
+        )
     }
 
     private static func selectTargetSlices(
@@ -85,6 +133,7 @@ public enum StrokeOverlayRenderer {
 
     private static func renderSingleSlice(
         document: PDFDocument,
+        slices: [PDFPageSlice],
         slice: PDFPageSlice,
         strokes: [AnalyticsStrokeItem],
         hotspots: [EraseHotspot],
@@ -113,13 +162,46 @@ public enum StrokeOverlayRenderer {
             }
         }
 
+        guard let (img, jpegData) = renderCanvasWindow(
+            document: document,
+            slices: slices,
+            renderCanvasRect: renderCanvasRect,
+            strokes: strokes,
+            hotspots: hotspots,
+            minActiveTs: minActiveTs,
+            maxActiveTs: maxActiveTs,
+            legendTitle: "第 \(slice.block.pageIndex) 页"
+        ) else {
+            return nil
+        }
+        return RenderedOverlayPage(
+            id: "overlay_p\(slice.block.pageIndex)",
+            pageIndex: slice.block.pageIndex,
+            image: img,
+            jpegData: jpegData,
+            activeStrokeCount: strokes.filter { !$0.isErased && !$0.isUndone }.count,
+            erasedStrokeCount: strokes.filter { $0.isErased && !$0.isUndone }.count,
+            hotspotCount: hotspots.count
+        )
+    }
+
+    private static func renderCanvasWindow(
+        document: PDFDocument,
+        slices: [PDFPageSlice],
+        renderCanvasRect: CGRect,
+        strokes: [AnalyticsStrokeItem],
+        hotspots: [EraseHotspot],
+        minActiveTs: Int64,
+        maxActiveTs: Int64,
+        legendTitle: String
+    ) -> (image: UIImage, jpegData: Data)? {
         let longEdge = max(renderCanvasRect.width, renderCanvasRect.height)
         let renderScale = min(2.0, maxLongEdgePx / max(1.0, longEdge))
         let pixelW = max(1, (renderCanvasRect.width * renderScale).rounded())
         let pixelH = max(1, (renderCanvasRect.height * renderScale).rounded())
         let outputSize = CGSize(width: pixelW, height: pixelH)
 
-        let format = UIGraphicsImageRendererFormat()
+        let format = UIGraphicsImageRendererFormat.default()
         format.scale = 1.0
         format.opaque = true
 
@@ -135,9 +217,12 @@ public enum StrokeOverlayRenderer {
             cg.scaleBy(x: renderScale, y: renderScale)
             cg.translateBy(x: -renderCanvasRect.minX, y: -renderCanvasRect.minY)
 
-            // 2. 绘制原始 PDF 切片 + 轻量淡化蒙版
-            let pageIdx = max(0, slice.block.pageIndex - 1)
-            if let page = document.page(at: pageIdx) {
+            // 2. 绘制相交 PDF 切片 + 轻量淡化蒙版
+            for slice in slices where slice.canvasCGRect.intersects(renderCanvasRect) {
+                let sRect = slice.canvasCGRect
+                let pageIdx = max(0, slice.block.pageIndex - 1)
+                guard let page = document.page(at: pageIdx) else { continue }
+
                 cg.saveGState()
                 cg.clip(to: sRect)
                 UIColor.white.setFill()
@@ -154,13 +239,12 @@ public enum StrokeOverlayRenderer {
                 // 轻淡化纸面，突出时间着色手写墨迹
                 UIColor.white.withAlphaComponent(0.18).setFill()
                 cg.fill(sRect)
-            }
 
-            // 旁白区域淡网格边界线
-            if renderCanvasRect.width > sRect.width + 2 {
-                UIColor(hex: "#E4E4E7").setStroke()
-                cg.setLineWidth(1.0)
-                cg.stroke(sRect)
+                if renderCanvasRect.width > sRect.width + 2 {
+                    UIColor(hex: "#E4E4E7").setStroke()
+                    cg.setLineWidth(1.0)
+                    cg.stroke(sRect)
+                }
             }
 
             // 3. 幽灵层：软删除擦除笔迹（浅灰细虚线）
@@ -221,21 +305,13 @@ public enum StrokeOverlayRenderer {
             cg.restoreGState()
 
             // 6. 右下角时间着色图例条（像素坐标系）
-            drawLegend(in: cg, outputSize: outputSize, pageIndex: slice.block.pageIndex)
+            drawLegend(in: cg, outputSize: outputSize, title: legendTitle)
         }
 
         guard let jpegData = img.jpegData(compressionQuality: jpegQuality), !jpegData.isEmpty else {
             return nil
         }
-        return RenderedOverlayPage(
-            id: "overlay_p\(slice.block.pageIndex)",
-            pageIndex: slice.block.pageIndex,
-            image: img,
-            jpegData: jpegData,
-            activeStrokeCount: strokes.filter { !$0.isErased && !$0.isUndone }.count,
-            erasedStrokeCount: strokes.filter { $0.isErased && !$0.isUndone }.count,
-            hotspotCount: hotspots.count
-        )
+        return (img, jpegData)
     }
 
     private static func strokeBelongsToVerticalBand(_ samples: [StrokeSample], minY: Double, maxY: Double) -> Bool {
@@ -294,8 +370,8 @@ public enum StrokeOverlayRenderer {
         ns.draw(in: box.insetBy(dx: 5, dy: 2), withAttributes: attrs)
     }
 
-    private static func drawLegend(in cg: CGContext, outputSize: CGSize, pageIndex: Int) {
-        let label = "第 \(pageIndex) 页 · 早(蓝)→晚(红) · 虚线框=反复擦除" as NSString
+    private static func drawLegend(in cg: CGContext, outputSize: CGSize, title: String) {
+        let label = "\(title) · 早(蓝)→晚(红) · 虚线框=反复擦除" as NSString
         let attrs: [NSAttributedString.Key: Any] = [
             .font: UIFont.systemFont(ofSize: 11, weight: .semibold),
             .foregroundColor: UIColor(hex: "#18181B")

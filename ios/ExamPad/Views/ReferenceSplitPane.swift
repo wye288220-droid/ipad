@@ -126,7 +126,7 @@ private struct ReadOnlyPDFScrollView: UIViewRepresentable {
         if coord.currentTheme != appearanceTheme {
             coord.applyTheme(appearanceTheme, paper: paper, scrollView: scrollView)
         }
-        if coord.paperHash != paper.paperHash {
+        if coord.paperHash != paper.paperHash || coord.paperSeamless != paper.isSeamless {
             coord.rebuild(paper: paper, scrollView: scrollView)
         }
         if scrollView.bounds.width > 40 && abs(scrollView.bounds.width - coord.lastFittedBoundsWidth) > 2.0 {
@@ -149,9 +149,11 @@ private struct ReadOnlyPDFScrollView: UIViewRepresentable {
         weak var scrollView: UIScrollView?
         weak var containerView: UIView?
         var paperHash: String?
+        var paperSeamless: Bool = true
         var currentTheme: AppAppearanceTheme = .light
         var lastResetTrigger: Int = 0
         var lastFittedBoundsWidth: CGFloat = 0
+        private var seamlessBackdropView: UIView?
         private var imageViews: [Int: UIImageView] = [:]
         private var localFrames: [Int: CGRect] = [:]
         private let cache = NSCache<NSNumber, UIImage>()
@@ -167,9 +169,13 @@ private struct ReadOnlyPDFScrollView: UIViewRepresentable {
             let palette = AppTheme.palette(for: theme)
             scrollView.backgroundColor = palette.canvasBgUI
             cache.removeAllObjects()
+            seamlessBackdropView?.backgroundColor = palette.paperCardBgUI
+            seamlessBackdropView?.layer.borderColor = palette.borderUI.cgColor
             for iv in imageViews.values {
                 iv.backgroundColor = palette.paperCardBgUI
-                iv.layer.borderColor = palette.borderUI.cgColor
+                if !paper.isSeamless {
+                    iv.layer.borderColor = palette.borderUI.cgColor
+                }
                 iv.image = nil
             }
             refreshVisible(paper: paper, scrollView: scrollView)
@@ -177,9 +183,12 @@ private struct ReadOnlyPDFScrollView: UIViewRepresentable {
 
         func rebuild(paper: LoadedPDFPaper, scrollView: UIScrollView) {
             paperHash = paper.paperHash
+            paperSeamless = paper.isSeamless
             lastFittedBoundsWidth = 0
             cache.removeAllObjects()
             guard let containerView else { return }
+            seamlessBackdropView?.removeFromSuperview()
+            seamlessBackdropView = nil
             imageViews.values.forEach { $0.removeFromSuperview() }
             imageViews.removeAll()
             localFrames.removeAll()
@@ -187,6 +196,7 @@ private struct ReadOnlyPDFScrollView: UIViewRepresentable {
             let palette = AppTheme.palette(for: currentTheme)
             let pad: CGFloat = 12
             let width: CGFloat = CGFloat(CanvasConstants.defaultPaperWidth)
+            let gap: CGFloat = paper.isSeamless ? 0.0 : 14.0
             var curY: CGFloat = pad
             for slice in paper.slices {
                 let h = slice.canvasCGRect.height
@@ -194,11 +204,21 @@ private struct ReadOnlyPDFScrollView: UIViewRepresentable {
                 let iv = UIImageView(frame: rect)
                 iv.backgroundColor = palette.paperCardBgUI
                 iv.layer.borderColor = palette.borderUI.cgColor
-                iv.layer.borderWidth = 1
+                iv.layer.borderWidth = paper.isSeamless ? 0.0 : 1.0
                 containerView.addSubview(iv)
                 imageViews[slice.block.pageIndex] = iv
                 localFrames[slice.block.pageIndex] = rect
-                curY += h + 14
+                curY += h + gap
+            }
+
+            if paper.isSeamless, !paper.slices.isEmpty {
+                let totalPaperH = max(40.0, curY - pad)
+                let sheet = UIView(frame: CGRect(x: pad, y: pad, width: width, height: totalPaperH))
+                sheet.backgroundColor = palette.paperCardBgUI
+                sheet.layer.borderColor = palette.borderUI.cgColor
+                sheet.layer.borderWidth = 1.0
+                containerView.insertSubview(sheet, at: 0)
+                seamlessBackdropView = sheet
             }
 
             let totalSize = CGSize(width: width + pad * 2, height: max(400, curY + pad))
