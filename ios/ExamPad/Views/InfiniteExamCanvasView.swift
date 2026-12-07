@@ -3,7 +3,35 @@ import UIKit
 import PencilKit
 import PDFKit
 
-/// UIScrollView + 按需 Retina PDF 长卷切片 + PencilKit 120Hz 手写 + 浮窗框选叠加
+public struct CanvasAnnotationPinItem: Equatable, Identifiable {
+    public let id: String
+    public let label: String
+    public let badgeDetail: String
+    public let canvasRect: CGRect
+    public let isSelected: Bool
+
+    public init(id: String, label: String, badgeDetail: String, canvasRect: CGRect, isSelected: Bool) {
+        self.id = id
+        self.label = label
+        self.badgeDetail = badgeDetail
+        self.canvasRect = canvasRect
+        self.isSelected = isSelected
+    }
+}
+
+public struct CanvasPauseCapsuleItem: Equatable, Identifiable {
+    public let id: String
+    public let text: String
+    public let canvasPoint: CGPoint
+
+    public init(id: String, text: String, canvasPoint: CGPoint) {
+        self.id = id
+        self.text = text
+        self.canvasPoint = canvasPoint
+    }
+}
+
+/// UIScrollView + 按需 Retina PDF 长卷切片 + PencilKit 120Hz 手写 + 浮窗/AI 原位框选与批注叠加
 public struct InfiniteExamCanvasView: UIViewRepresentable {
     @ObservedObject public var store: SessionStore
     public let activeTool: WorkspaceTool
@@ -14,7 +42,14 @@ public struct InfiniteExamCanvasView: UIViewRepresentable {
     public let fitTrigger: Int
     public let zoomAdjustTrigger: Int
     public let requestedZoom: Double
+    public let annotationPins: [CanvasAnnotationPinItem]
+    public let pauseCapsules: [CanvasPauseCapsuleItem]
+    public let showAIReviewOverlay: Bool
+    public let focusCanvasRect: CGRect?
+    public let focusTrigger: Int
     public let onSelectFloatRect: (CGRect) -> Void
+    public let onSelectAIAnnotateRect: (CGRect) -> Void
+    public let onTapAnnotationPin: (String) -> Void
     public let onStatusMessage: (String) -> Void
 
     public init(
@@ -27,7 +62,14 @@ public struct InfiniteExamCanvasView: UIViewRepresentable {
         fitTrigger: Int,
         zoomAdjustTrigger: Int,
         requestedZoom: Double,
+        annotationPins: [CanvasAnnotationPinItem] = [],
+        pauseCapsules: [CanvasPauseCapsuleItem] = [],
+        showAIReviewOverlay: Bool = false,
+        focusCanvasRect: CGRect? = nil,
+        focusTrigger: Int = 0,
         onSelectFloatRect: @escaping (CGRect) -> Void,
+        onSelectAIAnnotateRect: @escaping (CGRect) -> Void = { _ in },
+        onTapAnnotationPin: @escaping (String) -> Void = { _ in },
         onStatusMessage: @escaping (String) -> Void
     ) {
         self.store = store
@@ -39,7 +81,14 @@ public struct InfiniteExamCanvasView: UIViewRepresentable {
         self.fitTrigger = fitTrigger
         self.zoomAdjustTrigger = zoomAdjustTrigger
         self.requestedZoom = requestedZoom
+        self.annotationPins = annotationPins
+        self.pauseCapsules = pauseCapsules
+        self.showAIReviewOverlay = showAIReviewOverlay
+        self.focusCanvasRect = focusCanvasRect
+        self.focusTrigger = focusTrigger
         self.onSelectFloatRect = onSelectFloatRect
+        self.onSelectAIAnnotateRect = onSelectAIAnnotateRect
+        self.onTapAnnotationPin = onTapAnnotationPin
         self.onStatusMessage = onStatusMessage
     }
 
@@ -76,6 +125,10 @@ public struct InfiniteExamCanvasView: UIViewRepresentable {
         pkCanvas.delegate = context.coordinator
         container.addSubview(pkCanvas)
 
+        let aiOverlay = PassThroughOverlayView(frame: container.bounds)
+        aiOverlay.backgroundColor = .clear
+        container.addSubview(aiOverlay)
+
         scrollView.addSubview(container)
         scrollView.contentSize = containerSize
 
@@ -91,6 +144,7 @@ public struct InfiniteExamCanvasView: UIViewRepresentable {
         context.coordinator.containerView = container
         context.coordinator.pdfHostView = pdfHost
         context.coordinator.pkCanvasView = pkCanvas
+        context.coordinator.aiOverlayContainer = aiOverlay
         context.coordinator.pinOverlayView = pinOverlay
 
         context.coordinator.currentTheme = appearanceTheme
@@ -125,6 +179,13 @@ public struct InfiniteExamCanvasView: UIViewRepresentable {
         )
         coord.syncStrokesFromStore(store)
         coord.updateVisiblePDFTiles(store: store)
+        coord.updateAIOverlayIfNeeded(
+            store: store,
+            pins: annotationPins,
+            pauses: pauseCapsules,
+            showOverlay: showAIReviewOverlay,
+            theme: appearanceTheme
+        )
 
         if coord.lastFitTrigger != fitTrigger {
             coord.lastFitTrigger = fitTrigger
@@ -133,6 +194,14 @@ public struct InfiniteExamCanvasView: UIViewRepresentable {
         if coord.lastZoomAdjustTrigger != zoomAdjustTrigger {
             coord.lastZoomAdjustTrigger = zoomAdjustTrigger
             coord.applyRequestedZoom(requestedZoom)
+        }
+        if coord.lastFocusTrigger != focusTrigger {
+            coord.lastFocusTrigger = focusTrigger
+            if let rect = focusCanvasRect {
+                DispatchQueue.main.async {
+                    coord.scrollToCanvasRect(rect, animated: true, store: store)
+                }
+            }
         }
     }
 
@@ -158,16 +227,22 @@ public struct InfiniteExamCanvasView: UIViewRepresentable {
         weak var containerView: UIView?
         weak var pdfHostView: UIView?
         weak var pkCanvasView: PKCanvasView?
+        weak var aiOverlayContainer: PassThroughOverlayView?
         weak var pinOverlayView: PinSelectionOverlayView?
 
         var lastFitTrigger: Int = 0
         var lastZoomAdjustTrigger: Int = 0
+        var lastFocusTrigger: Int = 0
         var currentTheme: AppAppearanceTheme = .light
 
         private var loadedPaperHash: String?
+        private var loadedSeamless: Bool?
+        private var loadedSliceCount: Int = 0
         private var loadedSessionId: String?
+        private var seamlessBackdropView: UIView?
         private var pageViews: [Int: UIImageView] = [:]
         private let pageCache = NSCache<NSNumber, UIImage>()
+        private var lastOverlaySignature: String = ""
 
         private struct TrackedStroke {
             let strokeId: String
@@ -192,24 +267,40 @@ public struct InfiniteExamCanvasView: UIViewRepresentable {
             currentTheme = theme
             let palette = AppTheme.palette(for: theme)
             scrollView?.backgroundColor = UIColor(patternImage: InfiniteExamCanvasView.makeGridTileImage(theme: theme))
-            pinOverlayView?.updateAccentColor(palette.activeBgUI)
+            pinOverlayView?.updateAccentColor(parent.activeTool == .aiAnnotate ? UIColor(hex: "#2563EB") : palette.activeBgUI)
             pageCache.removeAllObjects()
+            seamlessBackdropView?.backgroundColor = palette.paperCardBgUI
+            seamlessBackdropView?.layer.borderColor = palette.borderUI.cgColor
+            seamlessBackdropView?.layer.shadowOpacity = theme == .dark ? 0.28 : 0.04
+            let isSeamless = store.loadedPDF?.isSeamless ?? false
             for iv in pageViews.values {
-                iv.backgroundColor = palette.paperCardBgUI
-                iv.layer.borderColor = palette.borderUI.cgColor
+                iv.backgroundColor = isSeamless ? .clear : palette.paperCardBgUI
+                if !isSeamless {
+                    iv.layer.borderColor = palette.borderUI.cgColor
+                    iv.layer.shadowOpacity = theme == .dark ? 0.28 : 0.04
+                }
                 iv.image = nil
             }
+            lastOverlaySignature = ""
             updateVisiblePDFTiles(store: store)
             syncStrokesFromStore(store, forceRebuild: true)
         }
 
         func rebuildPaperCardsIfNeeded(store: SessionStore) {
             let currentHash = store.loadedPDF?.paperHash
-            guard currentHash != loadedPaperHash else { return }
+            let currentSeamless = store.loadedPDF?.isSeamless
+            let currentCount = store.loadedPDF?.slices.count ?? 0
+            guard currentHash != loadedPaperHash || currentSeamless != loadedSeamless || currentCount != loadedSliceCount else {
+                return
+            }
             loadedPaperHash = currentHash
+            loadedSeamless = currentSeamless
+            loadedSliceCount = currentCount
             pageCache.removeAllObjects()
 
             guard let scrollView, let containerView, let pdfHostView, let pkCanvasView else { return }
+            seamlessBackdropView?.removeFromSuperview()
+            seamlessBackdropView = nil
             for view in pageViews.values {
                 view.removeFromSuperview()
             }
@@ -223,27 +314,52 @@ public struct InfiniteExamCanvasView: UIViewRepresentable {
                 containerView.frame = CGRect(origin: .zero, size: newSize)
                 pdfHostView.frame = containerView.bounds
                 pkCanvasView.frame = containerView.bounds
+                aiOverlayContainer?.frame = containerView.bounds
                 scrollView.contentSize = newSize
                 scrollView.zoomScale = prevZoom
             }
 
             let palette = AppTheme.palette(for: currentTheme)
-            if let slices = store.loadedPDF?.slices {
+            if let slices = store.loadedPDF?.slices, !slices.isEmpty {
+                let isSeamless = store.loadedPDF?.isSeamless ?? true
+                if isSeamless {
+                    var unionRect = CGRect.null
+                    for slice in slices {
+                        unionRect = unionRect.union(slice.canvasCGRect)
+                    }
+                    let backdrop = UIView(frame: unionRect)
+                    backdrop.backgroundColor = palette.paperCardBgUI
+                    backdrop.layer.borderColor = palette.borderUI.cgColor
+                    backdrop.layer.borderWidth = 1.0
+                    backdrop.layer.shadowColor = UIColor.black.cgColor
+                    backdrop.layer.shadowOpacity = currentTheme == .dark ? 0.28 : 0.04
+                    backdrop.layer.shadowRadius = 6
+                    backdrop.layer.shadowOffset = CGSize(width: 0, height: 2)
+                    pdfHostView.insertSubview(backdrop, at: 0)
+                    seamlessBackdropView = backdrop
+                }
+
                 for slice in slices {
                     let iv = UIImageView(frame: slice.canvasCGRect)
-                    iv.backgroundColor = palette.paperCardBgUI
+                    iv.backgroundColor = isSeamless ? .clear : palette.paperCardBgUI
                     iv.contentMode = .scaleToFill
-                    iv.layer.borderColor = palette.borderUI.cgColor
-                    iv.layer.borderWidth = 1.0
-                    iv.layer.shadowColor = UIColor.black.cgColor
-                    iv.layer.shadowOpacity = currentTheme == .dark ? 0.28 : 0.04
-                    iv.layer.shadowRadius = 6
-                    iv.layer.shadowOffset = CGSize(width: 0, height: 2)
+                    if isSeamless {
+                        iv.layer.borderWidth = 0
+                        iv.layer.shadowOpacity = 0
+                    } else {
+                        iv.layer.borderColor = palette.borderUI.cgColor
+                        iv.layer.borderWidth = 1.0
+                        iv.layer.shadowColor = UIColor.black.cgColor
+                        iv.layer.shadowOpacity = currentTheme == .dark ? 0.28 : 0.04
+                        iv.layer.shadowRadius = 6
+                        iv.layer.shadowOffset = CGSize(width: 0, height: 2)
+                    }
                     pdfHostView.addSubview(iv)
                     pageViews[slice.block.pageIndex] = iv
                 }
             }
 
+            lastOverlaySignature = ""
             updateVisiblePDFTiles(store: store)
             DispatchQueue.main.async { [weak self] in
                 self?.fitPaper(animated: false, store: store)
@@ -288,9 +404,10 @@ public struct InfiniteExamCanvasView: UIViewRepresentable {
             guard let scrollView, let pkCanvasView, let pinOverlayView else { return }
             let palette = AppTheme.palette(for: theme)
 
-            let isPin = (tool == .pinFloat)
+            let isPin = (tool == .pinFloat || tool == .aiAnnotate)
             pinOverlayView.isHidden = !isPin
             pinOverlayView.isUserInteractionEnabled = isPin
+            pinOverlayView.updateAccentColor(tool == .aiAnnotate ? UIColor(hex: "#2563EB") : palette.activeBgUI)
 
             if locked || tool == .hand || isPin {
                 pkCanvasView.isUserInteractionEnabled = false
@@ -313,7 +430,7 @@ public struct InfiniteExamCanvasView: UIViewRepresentable {
                 pkCanvasView.tool = PKInkingTool(.marker, color: UIColor(hex: "#FACC15").withAlphaComponent(palette.highlighterAlpha), width: 14.0)
             case .eraser:
                 pkCanvasView.tool = PKEraserTool(.vector)
-            case .hand, .pinFloat:
+            case .hand, .pinFloat, .aiAnnotate:
                 break
             }
         }
@@ -386,10 +503,152 @@ public struct InfiniteExamCanvasView: UIViewRepresentable {
                 height: screenRect.height / zoom
             )
             guard canvasRect.width >= 24, canvasRect.height >= 24 else {
-                parent.onStatusMessage("框选区域太小，请重新拖拽框选参考内容")
+                parent.onStatusMessage("框选区域太小，请重新拖拽框选目标区域")
                 return
             }
-            parent.onSelectFloatRect(canvasRect)
+            if parent.activeTool == .aiAnnotate {
+                parent.onSelectAIAnnotateRect(canvasRect)
+            } else {
+                parent.onSelectFloatRect(canvasRect)
+            }
+        }
+
+        func scrollToCanvasRect(_ rect: CGRect, animated: Bool, store: SessionStore) {
+            guard let scrollView, scrollView.bounds.width > 40 else { return }
+            let bounds = CanvasCoords.getPaperBounds(layoutMap: store.layoutMap)
+            var zoom = max(0.35, scrollView.zoomScale)
+            let fitZoom = CGFloat(CanvasCoords.clampZoom((Double(scrollView.bounds.width) - 36.0) / bounds.width))
+            if bounds.width * Double(zoom) > Double(scrollView.bounds.width) - 16.0 {
+                zoom = fitZoom
+                scrollView.setZoomScale(zoom, animated: animated)
+            }
+            let targetX = max(0, bounds.minX * Double(zoom) - max(18.0, (Double(scrollView.bounds.width) - bounds.width * Double(zoom)) / 2.0))
+            let targetY = max(0, Double(rect.midY) * Double(zoom) - Double(scrollView.bounds.height) * 0.42)
+            let maxX = max(0, Double(scrollView.contentSize.width) - Double(scrollView.bounds.width))
+            let maxY = max(0, Double(scrollView.contentSize.height) - Double(scrollView.bounds.height))
+            scrollView.setContentOffset(
+                CGPoint(x: min(maxX, targetX), y: min(maxY, targetY)),
+                animated: animated
+            )
+            syncViewportState(scrollView, emitEvent: false)
+        }
+
+        func updateAIOverlayIfNeeded(
+            store: SessionStore,
+            pins: [CanvasAnnotationPinItem],
+            pauses: [CanvasPauseCapsuleItem],
+            showOverlay: Bool,
+            theme: AppAppearanceTheme
+        ) {
+            guard let container = aiOverlayContainer else { return }
+            let sig = "\(pins.map { "\($0.id):\($0.badgeDetail):\($0.isSelected)" }.joined(separator: "|"))#\(pauses.count)#\(showOverlay)#\(store.events.count)#\(theme.rawValue)"
+            guard sig != lastOverlaySignature else { return }
+            lastOverlaySignature = sig
+
+            container.subviews.forEach { $0.removeFromSuperview() }
+            container.layer.sublayers?.forEach { $0.removeFromSuperlayer() }
+
+            let paperBounds = CanvasCoords.getPaperBounds(layoutMap: store.layoutMap)
+            let palette = AppTheme.palette(for: theme)
+
+            if showOverlay {
+                let summary = ExamAnalyticsEngine.analyze(
+                    sessionId: store.sessionId,
+                    paperTitle: store.paperTitle,
+                    mode: store.mode,
+                    events: store.events,
+                    layoutMap: store.layoutMap,
+                    strokeStyles: store.strokeStyles,
+                    questionIds: store.questionIds
+                )
+                let active = summary.strokesInScope.filter { !$0.isErased && !$0.isUndone }.sorted { $0.startTs < $1.startTs }
+                let minTs = active.first?.startTs ?? 0
+                let maxTs = active.last?.startTs ?? minTs
+                let span = max(1, maxTs - minTs)
+                for st in active where st.samples.count >= 2 {
+                    let t = maxTs > minTs ? Double(st.startTs - minTs) / Double(span) : 0.0
+                    let layer = CAShapeLayer()
+                    let path = UIBezierPath()
+                    path.move(to: CGPoint(x: st.samples[0].x, y: st.samples[0].y))
+                    for i in 1..<st.samples.count {
+                        path.addLine(to: CGPoint(x: st.samples[i].x, y: st.samples[i].y))
+                    }
+                    layer.path = path.cgPath
+                    layer.strokeColor = StrokeOverlayRenderer.timeGradientColor(t: t).withAlphaComponent(0.75).cgColor
+                    layer.fillColor = UIColor.clear.cgColor
+                    layer.lineWidth = 3.0
+                    layer.lineCap = .round
+                    container.layer.addSublayer(layer)
+                }
+
+                for hs in summary.eraseHotspots {
+                    let r = hs.cgRect.insetBy(dx: -4, dy: -4)
+                    let box = CAShapeLayer()
+                    box.path = UIBezierPath(roundedRect: r, cornerRadius: 4).cgPath
+                    box.strokeColor = UIColor(hex: "#DC2626").withAlphaComponent(0.85).cgColor
+                    box.fillColor = UIColor(hex: "#DC2626").withAlphaComponent(0.08).cgColor
+                    box.lineWidth = 1.6
+                    box.lineDashPattern = [5, 3]
+                    container.layer.addSublayer(box)
+                }
+
+                for pause in pauses {
+                    let pill = UILabel()
+                    pill.text = pause.text
+                    pill.font = UIFont.systemFont(ofSize: 10.5, weight: .semibold)
+                    pill.textColor = UIColor(hex: "#B45309")
+                    pill.backgroundColor = UIColor(hex: "#FEF3C7").withAlphaComponent(0.95)
+                    pill.layer.cornerRadius = 10
+                    pill.layer.masksToBounds = true
+                    pill.layer.borderColor = UIColor(hex: "#F59E0B").cgColor
+                    pill.layer.borderWidth = 1.0
+                    pill.textAlignment = .center
+                    pill.frame = CGRect(x: min(paperBounds.maxX - 96, pause.canvasPoint.x + 8), y: max(42, pause.canvasPoint.y - 12), width: 88, height: 20)
+                    container.addSubview(pill)
+                }
+            }
+
+            // 原位题目批注胶囊标：钉在纸面右侧边沿，不遮挡题干文字，点击即展开/切换右侧对话抽屉
+            for pin in pins {
+                if pin.isSelected || showOverlay {
+                    let frameLayer = CAShapeLayer()
+                    frameLayer.path = UIBezierPath(roundedRect: pin.canvasRect, cornerRadius: 6).cgPath
+                    frameLayer.strokeColor = (pin.isSelected ? UIColor(hex: "#2563EB") : palette.borderUI).withAlphaComponent(0.65).cgColor
+                    frameLayer.fillColor = (pin.isSelected ? UIColor(hex: "#2563EB").withAlphaComponent(0.05) : UIColor.clear).cgColor
+                    frameLayer.lineWidth = pin.isSelected ? 1.8 : 1.0
+                    frameLayer.lineDashPattern = [6, 4]
+                    container.layer.addSublayer(frameLayer)
+                }
+
+                let btn = UIButton(type: .system)
+                let title = pin.badgeDetail.isEmpty ? pin.label : "\(pin.label) · \(pin.badgeDetail)"
+                btn.setTitle(title, for: .normal)
+                btn.accessibilityLabel = pin.label
+                btn.accessibilityIdentifier = "ai_pin_\(pin.id)"
+                btn.titleLabel?.font = UIFont.systemFont(ofSize: 11, weight: .semibold)
+                btn.titleLabel?.lineBreakMode = .byTruncatingTail
+                btn.contentEdgeInsets = UIEdgeInsets(top: 4, left: 10, bottom: 4, right: 10)
+                btn.setTitleColor(pin.isSelected ? UIColor.white : palette.textPrimaryUI, for: .normal)
+                btn.backgroundColor = pin.isSelected ? UIColor(hex: "#2563EB") : palette.surfaceUI.withAlphaComponent(0.95)
+                btn.layer.cornerRadius = 13
+                btn.layer.borderWidth = 1.2
+                btn.layer.borderColor = (pin.isSelected ? UIColor(hex: "#2563EB") : UIColor(hex: "#2563EB").withAlphaComponent(0.55)).cgColor
+                btn.layer.shadowColor = UIColor.black.cgColor
+                btn.layer.shadowOpacity = 0.12
+                btn.layer.shadowRadius = 4
+                btn.layer.shadowOffset = CGSize(width: 0, height: 1.5)
+
+                btn.sizeToFit()
+                let btnW = min(168, max(96, btn.bounds.width + 2))
+                let pinX = max(paperBounds.minX + 12, paperBounds.maxX - btnW - 8)
+                let pinY = max(44, pin.canvasRect.minY + 2)
+                btn.frame = CGRect(x: pinX, y: pinY, width: btnW, height: 26)
+                let pinId = pin.id
+                btn.addAction(UIAction { [weak self] _ in
+                    self?.parent.onTapAnnotationPin(pinId)
+                }, for: .touchUpInside)
+                container.addSubview(btn)
+            }
         }
 
         // MARK: - UIScrollViewDelegate
@@ -682,5 +941,18 @@ public final class PinSelectionOverlayView: UIView {
         } else {
             shapeLayer.path = nil
         }
+    }
+}
+
+/// 仅让可交互批注按钮响应点击，空白与只读标记全部透传给底层 PKCanvasView / UIScrollView
+public final class PassThroughOverlayView: UIView {
+    public override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+        for subview in subviews.reversed() where !subview.isHidden && subview.isUserInteractionEnabled {
+            let converted = convert(point, to: subview)
+            if let hit = subview.hitTest(converted, with: event), hit is UIControl {
+                return hit
+            }
+        }
+        return nil
     }
 }
