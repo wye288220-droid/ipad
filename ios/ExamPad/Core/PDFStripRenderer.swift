@@ -3,6 +3,22 @@ import PDFKit
 import UIKit
 import CoreImage
 
+/// 跨场次持久化设置：是否启用 PDF 去页码 + 像素紧裁「一整张无缝长纸」
+public enum SeamlessMergeSettings {
+    public static let storageKey = "exam_pad_seamless_merge_v1"
+
+    public static func isEnabled(defaults: UserDefaults = .standard) -> Bool {
+        if defaults.object(forKey: storageKey) == nil {
+            return true
+        }
+        return defaults.bool(forKey: storageKey)
+    }
+
+    public static func setEnabled(_ enabled: Bool, defaults: UserDefaults = .standard) {
+        defaults.set(enabled, forKey: storageKey)
+    }
+}
+
 public struct LoadedPDFPaper {
     public let document: PDFDocument
     public let paperHash: String
@@ -11,6 +27,34 @@ public struct LoadedPDFPaper {
     public let layoutMap: [LayoutBlock]
     public let totalCanvasHeight: Double
     public let pdfData: Data
+    public let isSeamless: Bool
+
+    public init(
+        document: PDFDocument,
+        paperHash: String,
+        paperTitle: String,
+        slices: [PDFPageSlice],
+        layoutMap: [LayoutBlock],
+        totalCanvasHeight: Double,
+        pdfData: Data,
+        isSeamless: Bool = true
+    ) {
+        self.document = document
+        self.paperHash = paperHash
+        self.paperTitle = paperTitle
+        self.slices = slices
+        self.layoutMap = layoutMap
+        self.totalCanvasHeight = totalCanvasHeight
+        self.pdfData = pdfData
+        self.isSeamless = isSeamless
+    }
+}
+
+private struct ProjectionBand {
+    var minY: Int
+    var maxY: Int
+    var height: Int { maxY - minY + 1 }
+    var centerY: Double { Double(minY + maxY) / 2.0 }
 }
 
 public enum PDFStripRenderer {
@@ -27,7 +71,8 @@ public enum PDFStripRenderer {
     public static func loadPaper(
         pdfData: Data,
         title: String,
-        paperHash: String? = nil
+        paperHash: String? = nil,
+        seamless: Bool = SeamlessMergeSettings.isEnabled()
     ) -> LoadedPDFPaper? {
         guard let document = PDFDocument(data: pdfData), document.pageCount > 0 else {
             return nil
@@ -35,27 +80,35 @@ public enum PDFStripRenderer {
 
         let resolvedHash = paperHash ?? PaperLibrary.sha256Hex(pdfData)
         var pageInputs: [PDFPageInput] = []
-        for idx in 0..<document.pageCount {
+        let totalPages = document.pageCount
+        for idx in 0..<totalPages {
             guard let page = document.page(at: idx) else { continue }
             let box = page.bounds(for: .mediaBox)
             let w = max(100.0, Double(box.width))
             let h = max(100.0, Double(box.height))
-            // 保留完整页面内容并留出安全缝隙，避免误裁页眉页脚题干
-            let trimTop: Double = idx > 0 ? min(24.0, h * 0.025) : 0.0
-            let trimBottom: Double = idx + 1 < document.pageCount ? min(24.0, h * 0.025) : 0.0
+            let trims: (trimTop: Double, trimBottom: Double)
+            if seamless {
+                trims = detectSeamlessTrim(page: page, pageIndex: idx, totalPages: totalPages)
+            } else {
+                trims = (
+                    idx > 0 ? min(24.0, h * 0.025) : 0.0,
+                    idx + 1 < totalPages ? min(24.0, h * 0.025) : 0.0
+                )
+            }
             pageInputs.append(PDFPageInput(
                 pageIndex: idx + 1,
                 width: w,
                 height: h,
-                trimTop: trimTop,
-                trimBottom: trimBottom,
+                trimTop: trims.trimTop,
+                trimBottom: trims.trimBottom,
                 role: "question",
                 passageId: nil,
                 questionIds: []
             ))
         }
 
-        let layout = CanvasCoords.computeLongScrollLayout(pages: pageInputs)
+        let gapY = seamless ? 0.0 : CanvasConstants.defaultGapY
+        let layout = CanvasCoords.computeLongScrollLayout(pages: pageInputs, gapY: gapY)
         return LoadedPDFPaper(
             document: document,
             paperHash: resolvedHash,
@@ -63,8 +116,159 @@ public enum PDFStripRenderer {
             slices: layout.slices,
             layoutMap: layout.layoutMap,
             totalCanvasHeight: layout.totalHeight,
-            pdfData: pdfData
+            pdfData: pdfData,
+            isSeamless: seamless
         )
+    }
+
+    /// 8-bit 灰度水平投影 + 文字层页码正则双路检测：精准裁除页眉/页码/多余白边，保留页间 12pt+12pt=24pt 标准题距
+    public static func detectSeamlessTrim(
+        page: PDFPage,
+        pageIndex: Int,
+        totalPages: Int
+    ) -> (trimTop: Double, trimBottom: Double) {
+        let mediaBox = page.bounds(for: .mediaBox)
+        let pageW = max(100.0, Double(mediaBox.width))
+        let pageH = max(100.0, Double(mediaBox.height))
+        let fallbackTop = pageIndex > 0 ? min(24.0, pageH * 0.025) : 0.0
+        let fallbackBottom = pageIndex + 1 < totalPages ? min(24.0, pageH * 0.025) : 0.0
+
+        let pixW = 400
+        let pixH = max(80, min(1400, Int((Double(pixW) * pageH / pageW).rounded())))
+        var pixels = [UInt8](repeating: 255, count: pixW * pixH)
+        let graySpace = CGColorSpaceCreateDeviceGray()
+        guard let cg = pixels.withUnsafeMutableBytes({ raw -> CGContext? in
+            guard let base = raw.baseAddress else { return nil }
+            return CGContext(
+                data: base,
+                width: pixW,
+                height: pixH,
+                bitsPerComponent: 8,
+                bytesPerRow: pixW,
+                space: graySpace,
+                bitmapInfo: CGImageAlphaInfo.none.rawValue
+            )
+        }) else {
+            return (fallbackTop, fallbackBottom)
+        }
+
+        cg.setFillColor(gray: 1.0, alpha: 1.0)
+        cg.fill(CGRect(x: 0, y: 0, width: pixW, height: pixH))
+        cg.saveGState()
+        cg.scaleBy(x: CGFloat(pixW) / CGFloat(pageW), y: CGFloat(pixH) / CGFloat(pageH))
+        cg.translateBy(x: -mediaBox.minX, y: -mediaBox.minY)
+        page.draw(with: .mediaBox, to: cg)
+        cg.restoreGState()
+
+        // 统计每一像素行的非白墨迹像素数（像素值 < 242）
+        var hasInk = [Bool](repeating: false, count: pixH)
+        for y in 0..<pixH {
+            let rowStart = y * pixW
+            var count = 0
+            for x in 0..<pixW where pixels[rowStart + x] < 242 {
+                count += 1
+                if count >= 2 {
+                    hasInk[y] = true
+                    break
+                }
+            }
+        }
+
+        // 聚合垂直内容带（带间连续纯白间隙 >= 8px 才切分）
+        var rawRuns: [ProjectionBand] = []
+        var runStart: Int? = nil
+        for y in 0..<pixH {
+            if hasInk[y] {
+                if runStart == nil { runStart = y }
+            } else if let s = runStart {
+                rawRuns.append(ProjectionBand(minY: s, maxY: y - 1))
+                runStart = nil
+            }
+        }
+        if let s = runStart {
+            rawRuns.append(ProjectionBand(minY: s, maxY: pixH - 1))
+        }
+
+        var bands: [ProjectionBand] = []
+        for run in rawRuns {
+            if let last = bands.last, (run.minY - last.maxY - 1) < 8 {
+                bands[bands.count - 1].maxY = run.maxY
+            } else {
+                bands.append(run)
+            }
+        }
+
+        guard !bands.isEmpty else {
+            return (fallbackTop, fallbackBottom)
+        }
+
+        var working = bands
+        let hasFooterText = textBottomLooksLikePageNumber(page.string)
+
+        // 底部页码 / 页脚剔除：位于底 14% 且带高 <= 5.5%（或带高 <= 7.5% 且正则命中页码），与正文间距 >= 2.0%
+        if working.count >= 2, let last = working.last {
+            let prev = working[working.count - 2]
+            let inBottomZone = last.centerY >= Double(pixH) * 0.86
+            let gapRatio = Double(last.minY - prev.maxY - 1) / Double(pixH)
+            let heightRatio = Double(last.height) / Double(pixH)
+            if inBottomZone && ((heightRatio <= 0.055 && gapRatio >= 0.02) || (hasFooterText && heightRatio <= 0.075 && gapRatio >= 0.015)) {
+                working.removeLast()
+            }
+        }
+
+        // 非首页顶部页眉剔除：位于顶 10% 且带高 <= 4.5%，与正文间距 >= 2.0%
+        if pageIndex > 0, working.count >= 2, let first = working.first {
+            let next = working[1]
+            let inTopZone = first.centerY <= Double(pixH) * 0.10
+            let heightRatio = Double(first.height) / Double(pixH)
+            let gapRatio = Double(next.minY - first.maxY - 1) / Double(pixH)
+            if inTopZone && heightRatio <= 0.045 && gapRatio >= 0.02 {
+                working.removeFirst()
+            }
+        }
+
+        guard let topBand = working.first, let bottomBand = working.last else {
+            return (fallbackTop, fallbackBottom)
+        }
+
+        let ptPerPx = pageH / Double(pixH)
+        let contentTopPt = Double(topBand.minY) * ptPerPx
+        let contentBottomPt = Double(bottomBand.maxY + 1) * ptPerPx
+
+        let keepTop: Double = (pageIndex == 0) ? min(contentTopPt, 28.0) : 12.0
+        let keepBottom: Double = (pageIndex + 1 == totalPages) ? min(max(0.0, pageH - contentBottomPt), 40.0) : 12.0
+
+        let rawTrimTop = max(0.0, contentTopPt - keepTop)
+        let rawTrimBottom = max(0.0, (pageH - contentBottomPt) - keepBottom)
+
+        // 裁剪后剩余高度 < 20% 时回退保守裁边，防止误裁空整页
+        let effectiveTop = min(pageH * 0.45, rawTrimTop)
+        let effectiveBottom = min(pageH * 0.72, rawTrimBottom)
+        let remainingRatio = (pageH - effectiveTop - effectiveBottom) / pageH
+        if remainingRatio < 0.20 {
+            return (fallbackTop, fallbackBottom)
+        }
+        return (rawTrimTop, rawTrimBottom)
+    }
+
+    private static func textBottomLooksLikePageNumber(_ rawString: String?) -> Bool {
+        guard let rawString else { return false }
+        let lines = rawString
+            .components(separatedBy: .newlines)
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+        let tailCandidates = Array(lines.suffix(2))
+        let pattern = #"第\s*\d+\s*[/／]\s*\d+\s*页|第\s*\d+\s*页|^[-—–·\s]*\d+[-—–·\s]*$|^\d+\s*/\s*\d+$|^Page\s+\d+"#
+        guard let regex = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]) else {
+            return false
+        }
+        for line in tailCandidates {
+            let range = NSRange(line.startIndex..<line.endIndex, in: line)
+            if regex.firstMatch(in: line, options: [], range: range) != nil {
+                return true
+            }
+        }
+        return false
     }
 
     /// 将单个 PDF 页面切片按 Retina 高清倍率、裁边信息与护眼主题渲染为 UIImage
@@ -232,7 +436,7 @@ public enum MockExamPDFGenerator {
             drawHeader(
                 title: "2026 模拟行测·资料分析与数量关系（样卷）",
                 subtitle: "ExamPad 原生长卷 · 直接用 Apple Pencil 在题面圈画或两侧留白演算",
-                pageLabel: "第 1 / 3 页",
+                pageLabel: "第一部分 · 资料分析",
                 titleFont: titleFont,
                 subFont: UIFont.systemFont(ofSize: 12),
                 darkColor: darkColor,
@@ -280,13 +484,14 @@ public enum MockExamPDFGenerator {
                 bodyFont: bodyFont,
                 darkColor: darkColor
             )
+            drawFooterPageNumber("— 第 1 / 3 页 —", mutedColor: mutedColor)
 
             // 第 2 页：第 3-5 题
             ctx.beginPage()
             drawHeader(
                 title: "资料分析（续）与数量关系",
                 subtitle: "提示：可点击右上角「分屏」或「浮窗」钉住第 1 页统计表，对照本题演算",
-                pageLabel: "第 2 / 3 页",
+                pageLabel: "第二部分 · 数量关系",
                 titleFont: headingFont,
                 subFont: UIFont.systemFont(ofSize: 12),
                 darkColor: darkColor,
@@ -323,13 +528,14 @@ public enum MockExamPDFGenerator {
                 bodyFont: bodyFont,
                 darkColor: darkColor
             )
+            drawFooterPageNumber("— 第 2 / 3 页 —", mutedColor: mutedColor)
 
             // 第 3 页：自由演算与草稿区
             ctx.beginPage()
             drawHeader(
                 title: "综合演算草稿与复盘区",
                 subtitle: "无限画布四周均为草稿演算空间（标记 scratch 层，与题面 on_question 层自动区分）",
-                pageLabel: "第 3 / 3 页",
+                pageLabel: "第三部分 · 自由演算",
                 titleFont: headingFont,
                 subFont: UIFont.systemFont(ofSize: 12),
                 darkColor: darkColor,
@@ -337,13 +543,25 @@ public enum MockExamPDFGenerator {
                 lineColor: lineColor
             )
 
-            let boxRect = CGRect(x: 56, y: 130, width: 682, height: 880)
+            let boxRect = CGRect(x: 56, y: 130, width: 682, height: 860)
             lineColor.setStroke()
             let borderPath = UIBezierPath(roundedRect: boxRect, cornerRadius: 8)
             borderPath.lineWidth = 1
             borderPath.stroke()
             drawText("演算网格区（可用细笔 1.8pt 竖式速算，荧光笔 14pt 标记错因）", rect: CGRect(x: 72, y: 146, width: 600, height: 28), font: UIFont.systemFont(ofSize: 12), color: mutedColor)
+            drawFooterPageNumber("— 第 3 / 3 页 —", mutedColor: mutedColor)
         }
+    }
+
+    private static func drawFooterPageNumber(_ text: String, mutedColor: UIColor) {
+        let para = NSMutableParagraphStyle()
+        para.alignment = .center
+        let attrs: [NSAttributedString.Key: Any] = [
+            .font: UIFont.systemFont(ofSize: 11),
+            .foregroundColor: mutedColor,
+            .paragraphStyle: para
+        ]
+        (text as NSString).draw(in: CGRect(x: 56, y: 1066, width: 682, height: 22), withAttributes: attrs)
     }
 
     private static func drawHeader(

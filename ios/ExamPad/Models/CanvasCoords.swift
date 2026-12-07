@@ -51,6 +51,7 @@ public enum WorkspaceTool: String, CaseIterable, Sendable {
     case highlighter
     case eraser
     case pinFloat
+    case aiAnnotate
 }
 
 public struct CanvasViewport: Codable, Equatable, Sendable {
@@ -368,9 +369,9 @@ public enum CanvasCoords {
         for (idx, p) in pages.enumerated() {
             let origW = max(1.0, p.width)
             let origH = max(1.0, p.height)
-            let trimTop = max(0.0, min(origH * 0.35, p.trimTop))
-            let trimBottom = max(0.0, min(origH * 0.35, p.trimBottom))
-            let contentH = max(40.0, origH - trimTop - trimBottom)
+            let trimTop = max(0.0, min(origH * 0.45, p.trimTop))
+            let trimBottom = max(0.0, min(origH * 0.72, p.trimBottom))
+            let contentH = max(max(40.0, origH * 0.20), origH - trimTop - trimBottom)
             let scale = targetWidth / origW
             let drawH = (contentH * scale * 100.0).rounded() / 100.0
             let yRounded = (curY * 100.0).rounded() / 100.0
