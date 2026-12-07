@@ -1,0 +1,158 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://exam-pad.local/schemas/events.schema.json",
+  "title": "exam-pad events.jsonl line schema (v1)",
+  "description": "Single-line event contract for append-only exam recording streams.",
+  "type": "object",
+  "required": ["schemaVersion", "eventId", "ts", "type", "activeQuestionId"],
+  "properties": {
+    "schemaVersion": { "const": 1 },
+    "eventId": { "type": "string", "minLength": 1 },
+    "ts": { "type": "integer", "minimum": 0 },
+    "activeQuestionId": { "type": ["string", "null"] },
+    "type": {
+      "type": "string",
+      "enum": [
+        "session_start",
+        "session_end",
+        "question_switch",
+        "stroke_add",
+        "erase",
+        "undo",
+        "viewport_change",
+        "answer_select",
+        "audio_clip"
+      ]
+    }
+  },
+  "allOf": [
+    {
+      "if": { "properties": { "type": { "const": "session_start" } } },
+      "then": {
+        "required": ["mode", "timeLimitMs"],
+        "properties": {
+          "mode": { "enum": ["strict_exam", "soft_exam", "practice"] },
+          "timeLimitMs": { "type": ["integer", "null"], "minimum": 1000 }
+        }
+      }
+    },
+    {
+      "if": { "properties": { "type": { "const": "session_end" } } },
+      "then": {
+        "required": ["reason"],
+        "properties": {
+          "reason": { "enum": ["manual", "timeout", "recovered"] }
+        }
+      }
+    },
+    {
+      "if": { "properties": { "type": { "const": "question_switch" } } },
+      "then": {
+        "required": ["fromQuestionId", "toQuestionId", "isRollback"],
+        "properties": {
+          "fromQuestionId": { "type": ["string", "null"] },
+          "toQuestionId": { "type": "string", "minLength": 1 },
+          "isRollback": { "type": "boolean" }
+        }
+      }
+    },
+    {
+      "if": { "properties": { "type": { "const": "stroke_add" } } },
+      "then": {
+        "required": ["strokeId", "startTs", "endTs", "layer", "samples"],
+        "properties": {
+          "strokeId": { "type": "string", "minLength": 1 },
+          "startTs": { "type": "integer", "minimum": 0 },
+          "endTs": { "type": "integer", "minimum": 0 },
+          "layer": { "enum": ["on_question", "scratch", "unknown"] },
+          "samples": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "object",
+              "required": ["ts", "x", "y"],
+              "properties": {
+                "ts": { "type": "integer", "minimum": 0 },
+                "x": { "type": "number" },
+                "y": { "type": "number" },
+                "f": { "type": "number", "minimum": 0 },
+                "alt": { "type": "number" },
+                "azi": { "type": "number" }
+              },
+              "additionalProperties": false
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": { "properties": { "type": { "const": "erase" } } },
+      "then": {
+        "required": ["eraseId", "rect", "erasedStrokeIds"],
+        "properties": {
+          "eraseId": { "type": "string", "minLength": 1 },
+          "rect": {
+            "type": "array",
+            "minItems": 4,
+            "maxItems": 4,
+            "items": { "type": "number" }
+          },
+          "erasedStrokeIds": {
+            "type": "array",
+            "minItems": 1,
+            "items": { "type": "string", "minLength": 1 }
+          }
+        }
+      }
+    },
+    {
+      "if": { "properties": { "type": { "const": "undo" } } },
+      "then": {
+        "required": ["targetEventId", "restoredStrokeIds"],
+        "properties": {
+          "targetEventId": { "type": "string", "minLength": 1 },
+          "restoredStrokeIds": {
+            "type": "array",
+            "items": { "type": "string", "minLength": 1 }
+          }
+        }
+      }
+    },
+    {
+      "if": { "properties": { "type": { "const": "viewport_change" } } },
+      "then": {
+        "required": ["zoom", "ox", "oy"],
+        "properties": {
+          "zoom": { "type": "number", "exclusiveMinimum": 0 },
+          "ox": { "type": "number" },
+          "oy": { "type": "number" }
+        }
+      }
+    },
+    {
+      "if": { "properties": { "type": { "const": "answer_select" } } },
+      "then": {
+        "required": ["questionId", "fromOption", "toOption", "withinTimeLimit"],
+        "properties": {
+          "questionId": { "type": "string", "minLength": 1 },
+          "fromOption": { "enum": ["A", "B", "C", "D", "SKIP", null] },
+          "toOption": { "enum": ["A", "B", "C", "D", "SKIP", null] },
+          "withinTimeLimit": { "type": "boolean" }
+        }
+      }
+    },
+    {
+      "if": { "properties": { "type": { "const": "audio_clip" } } },
+      "then": {
+        "required": ["clipId", "relPath", "startTs", "durMs"],
+        "properties": {
+          "clipId": { "type": "string", "minLength": 1 },
+          "relPath": { "type": "string", "minLength": 1 },
+          "startTs": { "type": "integer", "minimum": 0 },
+          "durMs": { "type": "integer", "minimum": 1 }
+        }
+      }
+    }
+  ],
+  "unevaluatedProperties": false
+}

@@ -1,0 +1,11 @@
+{"schemaVersion":1,"eventId":"e_000001","ts":1732589000000,"type":"session_start","activeQuestionId":null,"mode":"soft_exam","timeLimitMs":7200000}
+{"schemaVersion":1,"eventId":"e_000002","ts":1732589001000,"type":"question_switch","activeQuestionId":"q116","fromQuestionId":null,"toQuestionId":"q116","isRollback":false}
+{"schemaVersion":1,"eventId":"e_000003","ts":1732589012500,"type":"stroke_add","activeQuestionId":"q116","strokeId":"s_001","startTs":1732589012500,"endTs":1732589014200,"layer":"on_question","samples":[{"ts":1732589012500,"x":412.5,"y":88.2,"f":0.42,"alt":1.10,"azi":0.31},{"ts":1732589012504,"x":416.0,"y":89.0,"f":0.44,"alt":1.10,"azi":0.31}]}
+{"schemaVersion":1,"eventId":"e_000004","ts":1732589030000,"type":"viewport_change","activeQuestionId":"q116","zoom":2.4,"ox":800.0,"oy":600.0}
+{"schemaVersion":1,"eventId":"e_000005","ts":1732589035000,"type":"stroke_add","activeQuestionId":"q116","strokeId":"s_002","startTs":1732589035000,"endTs":1732589041000,"layer":"scratch","samples":[{"ts":1732589035000,"x":820.0,"y":620.0,"f":0.50}]}
+{"schemaVersion":1,"eventId":"e_000006","ts":1732589050000,"type":"answer_select","activeQuestionId":"q116","questionId":"q116","fromOption":null,"toOption":"C","withinTimeLimit":true}
+{"schemaVersion":1,"eventId":"e_000007","ts":1732589060000,"type":"answer_select","activeQuestionId":"q116","questionId":"q116","fromOption":"C","toOption":"B","withinTimeLimit":true}
+{"schemaVersion":1,"eventId":"e_000008","ts":1732589065000,"type":"question_switch","activeQuestionId":"q117","fromQuestionId":"q116","toQuestionId":"q117","isRollback":false}
+{"schemaVersion":1,"eventId":"e_000009","ts":1732589072000,"type":"erase","activeQuestionId":"q117","eraseId":"er_001","rect":[400.0,80.0,430.0,100.0],"erasedStrokeIds":["s_001"]}
+{"schemaVersion":1,"eventId":"e_000010","ts":1732589075000,"type":"undo","activeQuestionId":"q117","targetEventId":"e_000009","restoredStrokeIds":["s_001"]}
+{"schemaVersion":1,"eventId":"e_000011","ts":1732589120000,"type":"session_end","activeQuestionId":"q117","reason":"manual"}
