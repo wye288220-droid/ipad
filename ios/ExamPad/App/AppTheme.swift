@@ -115,6 +115,7 @@ public struct ThemePalette: Sendable {
     public var border: Color { Color(hex: borderHex) }
     public var borderUI: UIColor { UIColor(hex: borderHex) }
     public var textPrimary: Color { Color(hex: textPrimaryHex) }
+    public var textPrimaryUI: UIColor { UIColor(hex: textPrimaryHex) }
     public var textSecondary: Color { Color(hex: textSecondaryHex) }
     public var activeBg: Color { Color(hex: activeBgHex) }
     public var activeBgUI: UIColor { UIColor(hex: activeBgHex) }
