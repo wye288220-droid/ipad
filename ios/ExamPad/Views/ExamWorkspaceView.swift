@@ -27,6 +27,7 @@ public struct ExamWorkspaceView: View {
     @ObservedObject public var library: PaperLibrary
     @ObservedObject public var themeSettings: ThemeSettings
 
+    @StateObject private var reportStore = AIReportStore()
     @State private var uiScalePreset: UIScalePreset = UIScalePreset.loadSaved()
     @State private var activeTool: WorkspaceTool = .fine
     @State private var boldColorHex: String = CanvasConstants.boldPaletteHex[0]
@@ -44,6 +45,7 @@ public struct ExamWorkspaceView: View {
     @State private var showMorePopover: Bool = false
     @State private var showLibrarySheet: Bool = false
     @State private var showAnswerCardSheet: Bool = false
+    @State private var showAIReviewSheet: Bool = false
     @State private var showPdfImporter: Bool = false
     @State private var showBackupImporter: Bool = false
 
@@ -161,6 +163,9 @@ public struct ExamWorkspaceView: View {
                     flashStatus("已切换至 \(qid.uppercased())")
                 }
             }
+        }
+        .sheet(isPresented: $showAIReviewSheet) {
+            AIReviewSheetView(store: store, reportStore: reportStore, themeSettings: themeSettings)
         }
         .alert("发现未结束场次", isPresented: $showRecoveryAlert) {
             Button("丢弃并新建", role: .destructive) {
@@ -640,9 +645,23 @@ public struct ExamWorkspaceView: View {
                     }
                     .buttonStyle(.borderedProminent)
                 } else {
-                    Text("本场已交卷（只读锁定）")
-                        .font(.system(size: 12))
-                        .foregroundColor(palette.textSecondary)
+                    VStack(spacing: 8) {
+                        Text("本场已交卷（只读锁定）")
+                            .font(.system(size: 12))
+                            .foregroundColor(palette.textSecondary)
+                        Button {
+                            showTimerPopover = false
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {
+                                showAIReviewSheet = true
+                            }
+                        } label: {
+                            Text("立即 AI 复盘")
+                                .frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .tint(palette.activeBg)
+                    }
+                    .frame(maxWidth: .infinity)
                 }
             }
         }
@@ -732,6 +751,30 @@ public struct ExamWorkspaceView: View {
             Divider()
 
             VStack(spacing: 6) {
+                Button {
+                    showMorePopover = false
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {
+                        showAIReviewSheet = true
+                    }
+                } label: {
+                    HStack {
+                        Image(systemName: "sparkles")
+                            .font(.system(size: 13))
+                            .frame(width: 18)
+                        Text("AI 复盘与设置")
+                            .font(.system(size: 12.5, weight: .semibold))
+                        Spacer()
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 11))
+                    }
+                    .foregroundColor(palette.activeFg)
+                    .padding(.vertical, 7)
+                    .padding(.horizontal, 8)
+                    .background(palette.activeBg)
+                    .cornerRadius(AppTheme.innerRadius)
+                }
+                .buttonStyle(.plain)
+
                 menuActionRow("可选答题卡 (1–135)", systemImage: "list.number") {
                     showMorePopover = false
                     showAnswerCardSheet = true

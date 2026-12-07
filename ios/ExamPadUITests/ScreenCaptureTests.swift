@@ -16,50 +16,55 @@ final class ScreenCaptureTests: XCTestCase {
         XCTAssertTrue(splitBtn.waitForExistence(timeout: 20), "主界面顶部「分屏」按钮未出现")
         let moreBtn = app.buttons["更多"].firstMatch
         XCTAssertTrue(moreBtn.waitForExistence(timeout: 10), "顶部「更多」按钮未出现")
-        let fitBtn = app.buttons["归位"].firstMatch
 
-        // 1. 黑夜护眼模式横屏主画布（PDF 智能黑白互换）
+        // 打开「⋯ 更多」并进入独立端侧「AI 复盘与设置」工作台
+        moreBtn.tap()
+        let aiEntryBtn = app.buttons["AI 复盘与设置"].firstMatch
+        XCTAssertTrue(aiEntryBtn.waitForExistence(timeout: 8), "未找到「AI 复盘与设置」入口按钮")
+        aiEntryBtn.tap()
+
+        // 1. 横屏「AI 复盘」— 订阅额度（官方 App）模式
+        let subBtn = app.buttons["订阅额度（官方 App）"].firstMatch
+        XCTAssertTrue(subBtn.waitForExistence(timeout: 8), "未找到「订阅额度（官方 App）」按钮")
+        subBtn.tap()
+        Thread.sleep(forTimeInterval: 1.5)
+        try captureAndSave(name: "01_ai_review_subscription.jpg")
+
+        // 2. 横屏「AI 复盘」— API 直连模式
+        let apiBtn = app.buttons["API 直连"].firstMatch
+        XCTAssertTrue(apiBtn.waitForExistence(timeout: 5), "未找到「API 直连」按钮")
+        apiBtn.tap()
+        Thread.sleep(forTimeInterval: 1.0)
+        try captureAndSave(name: "02_ai_review_api_direct.jpg")
+
+        // 3. 横屏「AI 复盘」—「接口设置」Tab（切回订阅模式以便黑夜模式预览整洁，先拍设置页）
+        let settingsTabBtn = app.buttons["接口设置"].firstMatch
+        XCTAssertTrue(settingsTabBtn.waitForExistence(timeout: 5), "未找到「接口设置」Tab")
+        settingsTabBtn.tap()
+        Thread.sleep(forTimeInterval: 1.0)
+        try captureAndSave(name: "03_ai_review_settings.jpg")
+
+        // 切回订阅默认模式再关闭浮层，切换至黑夜护眼主题后重开 AI 复盘验证深色高对比
+        let analyzeTabBtn = app.buttons["复盘分析"].firstMatch
+        if analyzeTabBtn.exists {
+            analyzeTabBtn.tap()
+            Thread.sleep(forTimeInterval: 0.4)
+            if subBtn.exists { subBtn.tap() }
+        }
+        let closeBtn = app.buttons["关闭"].firstMatch
+        XCTAssertTrue(closeBtn.waitForExistence(timeout: 5), "未找到 AI 复盘「关闭」按钮")
+        closeBtn.tap()
+        Thread.sleep(forTimeInterval: 0.8)
+
         moreBtn.tap()
         let darkBtn = app.buttons["黑夜"].firstMatch
         XCTAssertTrue(darkBtn.waitForExistence(timeout: 5), "未找到「黑夜」主题按钮")
         darkBtn.tap()
-        dismissPopover(in: app)
-        if fitBtn.exists && fitBtn.isHittable {
-            fitBtn.tap()
-        }
-        Thread.sleep(forTimeInterval: 2.8)
-        try captureAndSave(name: "01_landscape_dark.jpg")
-
-        // 2. 米黄护眼模式横屏主画布
-        moreBtn.tap()
-        let creamBtn = app.buttons["米黄"].firstMatch
-        XCTAssertTrue(creamBtn.waitForExistence(timeout: 5), "未找到「米黄」主题按钮")
-        creamBtn.tap()
-        dismissPopover(in: app)
-        Thread.sleep(forTimeInterval: 1.5)
-        try captureAndSave(name: "02_landscape_cream.jpg")
-
-        // 3. 白天模式横屏分屏态（验证 P1 分屏适宽完整显示第4列「利润率」+ P2 顶栏 0pt 位移）
-        moreBtn.tap()
-        let lightBtn = app.buttons["白天"].firstMatch
-        XCTAssertTrue(lightBtn.waitForExistence(timeout: 5), "未找到「白天」主题按钮")
-        lightBtn.tap()
-        dismissPopover(in: app)
-        splitBtn.tap()
-        Thread.sleep(forTimeInterval: 2.0)
-        try captureAndSave(name: "03_landscape_split_fit.jpg")
-
-        // 4. 关闭分屏后展开「⋯ 更多」菜单（展示三档护眼主题 + 界面比例）
-        splitBtn.tap()
-        Thread.sleep(forTimeInterval: 0.8)
-        moreBtn.tap()
-        Thread.sleep(forTimeInterval: 1.0)
-        try captureAndSave(name: "04_more_menu_themes.jpg")
-    }
-
-    private func dismissPopover(in app: XCUIApplication) {
-        app.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.5)).tap()
-        Thread.sleep(forTimeInterval: 0.7)
+        Thread.sleep(forTimeInterval: 0.5)
+        XCTAssertTrue(aiEntryBtn.waitForExistence(timeout: 5), "未找到「AI 复盘与设置」入口按钮")
+        aiEntryBtn.tap()
+        Thread.sleep(forTimeInterval: 1.4)
+        try captureAndSave(name: "04_ai_review_dark_mode.jpg")
     }
 
     private func captureAndSave(name: String) throws {
