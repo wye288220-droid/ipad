@@ -118,7 +118,7 @@ public final class SessionStore: ObservableObject {
         self.sessionId = sessionId ?? Self.generateSessionId(nowWallMs: nowWallMsFn())
     }
 
-    public static func generateSessionId(nowWallMs: Int64) -> String {
+    public nonisolated static func generateSessionId(nowWallMs: Int64) -> String {
         let date = Date(timeIntervalSince1970: TimeInterval(nowWallMs) / 1000.0)
         let fmt = DateFormatter()
         fmt.calendar = Calendar(identifier: .gregorian)
@@ -531,7 +531,7 @@ public final class SessionStore: ObservableObject {
         applySnapshot(snap, loadedPDF: loaded)
     }
 
-    public static func replayEvents(_ events: [ExamEvent]) -> ReplayedSessionState {
+    public nonisolated static func replayEvents(_ events: [ExamEvent]) -> ReplayedSessionState {
         var st = ReplayedSessionState()
         for ev in events {
             switch ev.payload {
