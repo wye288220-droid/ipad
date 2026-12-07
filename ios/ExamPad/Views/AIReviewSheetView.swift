@@ -3,6 +3,7 @@ import UIKit
 
 public enum AIReviewTab: String, CaseIterable, Identifiable {
     case analyze
+    case memory
     case settings
     case history
 
@@ -11,16 +12,18 @@ public enum AIReviewTab: String, CaseIterable, Identifiable {
     public var label: String {
         switch self {
         case .analyze: return "复盘分析"
+        case .memory: return "记忆档案"
         case .settings: return "接口设置"
         case .history: return "历史报告"
         }
     }
 }
 
-/// 独立端侧 AI 复盘工作台（订阅额度投喂官方 App / API 直连 / 接口设置 / 历史报告，100% 跟随护眼三主题）
+/// 独立端侧 AI 复盘工作台（CLI 订阅网关直连 / API 直连 / 分享官方 App / 记忆档案 / 历史报告，100% 跟随护眼三主题）
 public struct AIReviewSheetView: View {
     @ObservedObject public var store: SessionStore
     @ObservedObject public var reportStore: AIReportStore
+    @ObservedObject public var memoryStore: LearningMemoryStore
     @ObservedObject public var themeSettings: ThemeSettings
 
     @Environment(\.dismiss) private var dismiss
@@ -31,15 +34,22 @@ public struct AIReviewSheetView: View {
 
     @State private var apiKeyDraft: String = ""
     @State private var keySavedForCurrentProvider: Bool = false
+    @State private var gatewayTokenDraft: String = ""
+    @State private var gatewayTokenSaved: Bool = false
+
     @State private var isTestingConnection: Bool = false
+    @State private var isTestingGateway: Bool = false
     @State private var settingsFeedback: String?
 
     @State private var renderedPages: [RenderedOverlayPage] = []
     @State private var summary: ExamAnalyticsSummary?
 
-    @State private var isAnalyzingAPI: Bool = false
+    @State private var isAnalyzingRemote: Bool = false
     @State private var analyzeError: String?
     @State private var activeReportText: String = ""
+
+    @State private var customNotesDraft: String = ""
+    @State private var memoryFeedback: String?
 
     @State private var showShareSheet: Bool = false
     @State private var shareActivityItems: [Any] = []
@@ -55,10 +65,12 @@ public struct AIReviewSheetView: View {
     public init(
         store: SessionStore,
         reportStore: AIReportStore,
+        memoryStore: LearningMemoryStore,
         themeSettings: ThemeSettings
     ) {
         self.store = store
         self.reportStore = reportStore
+        self.memoryStore = memoryStore
         self.themeSettings = themeSettings
     }
 
@@ -80,6 +92,8 @@ public struct AIReviewSheetView: View {
                     switch selectedTab {
                     case .analyze:
                         analyzeTabBody
+                    case .memory:
+                        memoryTabBody
                     case .settings:
                         settingsTabBody
                     case .history:
@@ -105,6 +119,8 @@ public struct AIReviewSheetView: View {
         .onAppear {
             config = AIReviewConfig.loadSaved()
             keySavedForCurrentProvider = keychain.hasKey(for: config.apiProvider)
+            gatewayTokenSaved = keychain.hasGatewayToken()
+            customNotesDraft = memoryStore.userCustomNotes
             recomputeAnalyticsAndPreviews()
         }
         .onChange(of: selectedQuestionScope) { _, _ in
@@ -124,13 +140,16 @@ public struct AIReviewSheetView: View {
         }
     }
 
-    // MARK: - 顶部分段 Tab
+    // MARK: - 顶部分段 Tab（4 档）
     private var tabBar: some View {
         HStack(spacing: 8) {
             ForEach(AIReviewTab.allCases) { tab in
                 let isSelected = selectedTab == tab
                 Button {
                     selectedTab = tab
+                    if tab == .memory {
+                        customNotesDraft = memoryStore.userCustomNotes
+                    }
                 } label: {
                     Text(tab.label)
                         .font(.system(size: 13, weight: isSelected ? .semibold : .medium))
@@ -148,7 +167,7 @@ public struct AIReviewSheetView: View {
             }
         }
         .padding(.horizontal, 16)
-        .padding(.vertical, 10)
+        .padding(.vertical, 9)
         .background(palette.surface)
     }
 
@@ -174,10 +193,13 @@ public struct AIReviewSheetView: View {
                             .frame(width: rightW, alignment: .topLeading)
                     }
 
-                    if config.preferredMode == .subscriptionShare {
-                        subscriptionActionsCard
-                    } else {
+                    switch config.preferredMode {
+                    case .cliGateway:
+                        cliGatewayActionsCard
+                    case .apiDirect:
                         apiDirectActionsCard
+                    case .subscriptionShare:
+                        subscriptionActionsCard
                     }
 
                     if let toastText {
@@ -200,7 +222,7 @@ public struct AIReviewSheetView: View {
     private var modeAndScopeCard: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
-                Text("复盘通道（完全独立于电脑）")
+                Text("三通道 AI 复盘（自动注入跨 AI 学习记忆）")
                     .font(.system(size: 11.5, weight: .semibold))
                     .foregroundColor(palette.textSecondary)
 
@@ -235,7 +257,8 @@ public struct AIReviewSheetView: View {
                         analyzeError = nil
                     } label: {
                         Text(mode.label)
-                            .font(.system(size: 12.5, weight: isSelected ? .semibold : .medium))
+                            .font(.system(size: 12, weight: isSelected ? .semibold : .medium))
+                            .lineLimit(1)
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, 7)
                             .foregroundColor(isSelected ? palette.activeFg : palette.textPrimary)
@@ -314,7 +337,7 @@ public struct AIReviewSheetView: View {
     private var overlayPreviewStrip: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack {
-                Text("时间着色叠加图（浅白纸底 · 蓝→红）")
+                Text("时序叠加 (蓝→红)")
                     .font(.system(size: 11.5, weight: .semibold))
                     .foregroundColor(palette.textSecondary)
                     .lineLimit(1)
@@ -364,9 +387,50 @@ public struct AIReviewSheetView: View {
         .overlay(RoundedRectangle(cornerRadius: AppTheme.outerRadius).stroke(palette.border, lineWidth: 1))
     }
 
+    private var cliGatewayActionsCard: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text("CLI 订阅网关直连（\(config.cliBackend.label) · \(config.gatewayURL)）")
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundColor(palette.textSecondary)
+                    .lineLimit(1)
+                Spacer()
+                Text("已注入记忆 \(memoryStore.ledger.count) 条")
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundColor(palette.textPrimary)
+            }
+
+            Button {
+                runGatewayDirectReview()
+            } label: {
+                HStack(spacing: 8) {
+                    if isAnalyzingRemote {
+                        ProgressView().tint(palette.activeFg)
+                    } else {
+                        Image(systemName: "terminal")
+                    }
+                    Text(isAnalyzingRemote ? "正在调用本地/云端 CLI 订阅额度分析..." : "直连 CLI 订阅网关全自动复盘")
+                        .fontWeight(.semibold)
+                }
+                .font(.system(size: 13))
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 9)
+                .foregroundColor(palette.activeFg)
+                .background(palette.activeBg.opacity(isAnalyzingRemote ? 0.75 : 1.0))
+                .cornerRadius(AppTheme.innerRadius)
+            }
+            .buttonStyle(.plain)
+            .disabled(isAnalyzingRemote)
+        }
+        .padding(10)
+        .background(palette.surface)
+        .cornerRadius(AppTheme.outerRadius)
+        .overlay(RoundedRectangle(cornerRadius: AppTheme.outerRadius).stroke(palette.border, lineWidth: 1))
+    }
+
     private var subscriptionActionsCard: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("订阅额度投喂（零 API 费用 · 直投 iPad 上 ChatGPT / Gemini / Claude App）")
+            Text("订阅额度投喂（零额外 API 费用 · 附带跨 AI 记忆直投官方 App）")
                 .font(.system(size: 11.5, weight: .semibold))
                 .foregroundColor(palette.textSecondary)
 
@@ -389,9 +453,15 @@ public struct AIReviewSheetView: View {
 
             HStack(spacing: 8) {
                 Button {
-                    if let p = summary?.prompt {
-                        UIPasteboard.general.string = p
-                        toastText = "已复制结构化诊断提示词，可直接粘贴进官方 App 对话框"
+                    if let s = summary {
+                        let pack = service.prepareSubscriptionSharePack(
+                            summary: s,
+                            pages: renderedPages,
+                            memoryContext: memoryStore.buildCrossAIContext(),
+                            copyPromptToPasteboard: true
+                        )
+                        _ = pack
+                        toastText = "已复制含跨 AI 记忆的诊断提示词，可直接粘贴进官方 App"
                     }
                 } label: {
                     Text("仅复制诊断提示词")
@@ -459,24 +529,23 @@ public struct AIReviewSheetView: View {
                 runAPIDirectReview()
             } label: {
                 HStack(spacing: 8) {
-                    if isAnalyzingAPI {
-                        ProgressView()
-                            .tint(palette.activeFg)
+                    if isAnalyzingRemote {
+                        ProgressView().tint(palette.activeFg)
                     } else {
                         Image(systemName: "sparkles")
                     }
-                    Text(isAnalyzingAPI ? "正在发送时间着色图与日志分析..." : "开始 API 全自动复盘")
+                    Text(isAnalyzingRemote ? "正在发送时间着色图与日志分析..." : "开始 API 全自动复盘")
                         .fontWeight(.semibold)
                 }
                 .font(.system(size: 13))
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 9)
                 .foregroundColor(palette.activeFg)
-                .background(palette.activeBg.opacity(isAnalyzingAPI ? 0.75 : 1.0))
+                .background(palette.activeBg.opacity(isAnalyzingRemote ? 0.75 : 1.0))
                 .cornerRadius(AppTheme.innerRadius)
             }
             .buttonStyle(.plain)
-            .disabled(isAnalyzingAPI)
+            .disabled(isAnalyzingRemote)
         }
         .padding(10)
         .background(palette.surface)
@@ -484,169 +553,513 @@ public struct AIReviewSheetView: View {
         .overlay(RoundedRectangle(cornerRadius: AppTheme.outerRadius).stroke(palette.border, lineWidth: 1))
     }
 
-    // MARK: - Tab 2: 接口设置
-    private var settingsTabBody: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 14) {
-                VStack(alignment: .leading, spacing: 10) {
-                    Text("服务商协议预设")
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundColor(palette.textSecondary)
+    // MARK: - Tab 2: 记忆档案（跨 AI 解耦学习记忆 + 错因台账）
+    private var memoryTabBody: some View {
+        GeometryReader { geo in
+            let hPad: CGFloat = 14
+            let spacing: CGFloat = 10
+            let contentW = max(320, geo.size.width - hPad * 2)
+            let leftW = ((contentW - spacing) * 0.50).rounded(.down)
+            let rightW = max(140, contentW - spacing - leftW)
 
-                    HStack(spacing: 8) {
-                        ForEach(AIAPIProvider.allCases) { provider in
-                            let isSelected = config.apiProvider == provider
-                            Button {
-                                switchProvider(to: provider)
-                            } label: {
-                                Text(provider.label)
-                                    .font(.system(size: 12.5, weight: isSelected ? .semibold : .medium))
-                                    .frame(maxWidth: .infinity)
-                                    .padding(.vertical, 8)
-                                    .foregroundColor(isSelected ? palette.activeFg : palette.textPrimary)
-                                    .background(isSelected ? palette.activeBg : palette.muted)
-                                    .cornerRadius(AppTheme.innerRadius)
-                                    .overlay(
-                                        RoundedRectangle(cornerRadius: AppTheme.innerRadius)
-                                            .stroke(isSelected ? palette.activeBg : palette.border, lineWidth: 1)
-                                    )
-                            }
-                            .buttonStyle(.plain)
-                        }
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 8) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("跨 AI 通用长期学习记忆档案（换任何模型秒继承全盘历史）")
+                            .font(.system(size: 12.5, weight: .semibold))
+                            .foregroundColor(palette.textPrimary)
+                        Text("本地路径：Documents/ExamPadData/memory/ · 错因台账 \(memoryStore.ledger.count) 条 · 单题讨论 \(memoryStore.threads.count) 题")
+                            .font(.system(size: 11))
+                            .monospacedDigit()
+                            .foregroundColor(palette.textSecondary)
                     }
 
-                    labeledField(title: "Base URL", text: $config.baseURL, placeholder: config.apiProvider.defaultBaseURL)
-                    labeledField(title: "模型名称 (Model)", text: $config.model, placeholder: config.apiProvider.defaultModel)
+                    Spacer()
 
-                    VStack(alignment: .leading, spacing: 5) {
-                        HStack {
-                            Text("API Key（仅存系统 Keychain，不入日志/快照）")
+                    HStack(spacing: 6) {
+                        Button {
+                            UIPasteboard.general.string = memoryStore.learnerMemoryMarkdown
+                            memoryFeedback = "已复制完整 learner_memory.md，可直接贴给任何新 AI 接管分析"
+                        } label: {
+                            Text("复制全部记忆")
                                 .font(.system(size: 11.5, weight: .medium))
-                                .foregroundColor(palette.textSecondary)
+                                .foregroundColor(palette.textPrimary)
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 6)
+                                .background(palette.muted)
+                                .cornerRadius(AppTheme.innerRadius)
+                                .overlay(RoundedRectangle(cornerRadius: AppTheme.innerRadius).stroke(palette.border, lineWidth: 1))
+                        }
+                        .buttonStyle(.plain)
+
+                        Button {
+                            shareActivityItems = [memoryStore.memoryMarkdownURL]
+                            showShareSheet = true
+                        } label: {
+                            Text("导出 .md")
+                                .font(.system(size: 11.5, weight: .semibold))
+                                .foregroundColor(palette.activeFg)
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 6)
+                                .background(palette.activeBg)
+                                .cornerRadius(AppTheme.innerRadius)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(10)
+                .background(palette.surface)
+                .cornerRadius(AppTheme.outerRadius)
+                .overlay(RoundedRectangle(cornerRadius: AppTheme.outerRadius).stroke(palette.border, lineWidth: 1))
+
+                HStack(alignment: .top, spacing: spacing) {
+                    // 左栏：个人置顶长期记忆编辑器 + 自动汇总快照
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack {
+                            Text("个人备考置顶记忆（自动注入每次 AI 复盘）")
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundColor(palette.textPrimary)
                             Spacer()
-                            if keySavedForCurrentProvider {
-                                Text("钥匙串已保存")
-                                    .font(.system(size: 10.5, weight: .semibold))
-                                    .foregroundColor(palette.activeFg)
-                                    .padding(.horizontal, 6)
-                                    .padding(.vertical, 2)
-                                    .background(palette.activeBg)
-                                    .cornerRadius(4)
+                            Button("保存记忆") {
+                                try? memoryStore.saveUserCustomNotes(customNotesDraft)
+                                memoryFeedback = "已保存个人备考记忆至 learner_memory.md"
                             }
+                            .font(.system(size: 11.5, weight: .semibold))
+                            .foregroundColor(palette.activeFg)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 4)
+                            .background(palette.activeBg)
+                            .cornerRadius(AppTheme.innerRadius)
+                            .buttonStyle(.plain)
                         }
 
-                        HStack(spacing: 8) {
-                            SecureField(
-                                keySavedForCurrentProvider ? "已保存密钥（留空则沿用，或输入新密钥覆盖）" : "sk-... / AIza...",
-                                text: $apiKeyDraft
-                            )
-                            .textInputAutocapitalization(.never)
-                            .autocorrectionDisabled(true)
-                            .font(.system(size: 13))
+                        TextEditor(text: $customNotesDraft)
+                            .font(.system(size: 12))
                             .foregroundColor(palette.textPrimary)
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 8)
+                            .scrollContentBackground(.hidden)
+                            .frame(height: 110)
+                            .padding(6)
                             .background(palette.muted)
                             .cornerRadius(AppTheme.innerRadius)
                             .overlay(RoundedRectangle(cornerRadius: AppTheme.innerRadius).stroke(palette.border, lineWidth: 1))
 
-                            if keySavedForCurrentProvider {
-                                Button("清除密钥") {
-                                    clearCurrentAPIKey()
+                        Text("learner_memory.md 自动画像预览")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundColor(palette.textSecondary)
+
+                        ScrollView {
+                            Text(memoryStore.learnerMemoryMarkdown)
+                                .font(.system(size: 11.5))
+                                .foregroundColor(palette.textSecondary)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .textSelection(.enabled)
+                        }
+                        .padding(8)
+                        .background(palette.muted.opacity(0.6))
+                        .cornerRadius(AppTheme.innerRadius)
+                    }
+                    .padding(10)
+                    .frame(width: leftW)
+                    .frame(maxHeight: .infinity)
+                    .background(palette.surface)
+                    .cornerRadius(AppTheme.outerRadius)
+                    .overlay(RoundedRectangle(cornerRadius: AppTheme.outerRadius).stroke(palette.border, lineWidth: 1))
+
+                    // 右栏：跨套题结构化错因台账
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack {
+                            Text("跨套题错因台账 (mistake_ledger.jsonl)")
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundColor(palette.textPrimary)
+                            Spacer()
+                            Text("\(memoryStore.ledger.count) 条")
+                                .font(.system(size: 11))
+                                .monospacedDigit()
+                                .foregroundColor(palette.textSecondary)
+                        }
+
+                        if memoryStore.ledger.isEmpty {
+                            VStack(spacing: 6) {
+                                Text("暂无错因记录")
+                                    .font(.system(size: 12.5, weight: .medium))
+                                    .foregroundColor(palette.textPrimary)
+                                Text("在 PDF 上框选提问并在侧边抽屉点「存入学习记忆」后，跨套题错因会自动汇聚到这里。")
+                                    .font(.system(size: 11.5))
+                                    .foregroundColor(palette.textSecondary)
+                                    .multilineTextAlignment(.center)
+                            }
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            .padding(16)
+                        } else {
+                            ScrollView {
+                                LazyVStack(alignment: .leading, spacing: 8) {
+                                    ForEach(memoryStore.ledger) { entry in
+                                        VStack(alignment: .leading, spacing: 4) {
+                                            HStack(spacing: 6) {
+                                                Text(entry.moduleTag)
+                                                    .font(.system(size: 10, weight: .semibold))
+                                                    .foregroundColor(palette.activeFg)
+                                                    .padding(.horizontal, 6)
+                                                    .padding(.vertical, 2)
+                                                    .background(palette.activeBg)
+                                                    .cornerRadius(4)
+                                                Text(entry.questionLabel)
+                                                    .font(.system(size: 12, weight: .semibold))
+                                                    .foregroundColor(palette.textPrimary)
+                                                    .lineLimit(1)
+                                                Spacer()
+                                                Text("\(entry.durationSec)s · 停\(entry.pauseCount) · 擦\(entry.eraseCount)")
+                                                    .font(.system(size: 10.5))
+                                                    .monospacedDigit()
+                                                    .foregroundColor(palette.textSecondary)
+                                            }
+                                            Text(entry.summary)
+                                                .font(.system(size: 11.5))
+                                                .foregroundColor(palette.textPrimary)
+                                            Text("避坑：\(entry.takeaway)")
+                                                .font(.system(size: 11))
+                                                .foregroundColor(palette.textSecondary)
+                                        }
+                                        .padding(8)
+                                        .background(palette.muted)
+                                        .cornerRadius(AppTheme.innerRadius)
+                                        .overlay(RoundedRectangle(cornerRadius: AppTheme.innerRadius).stroke(palette.border, lineWidth: 1))
+                                    }
                                 }
-                                .font(.system(size: 12, weight: .medium))
-                                .foregroundColor(AppTheme.destructive)
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 8)
-                                .background(palette.muted)
-                                .cornerRadius(AppTheme.innerRadius)
-                                .overlay(RoundedRectangle(cornerRadius: AppTheme.innerRadius).stroke(palette.border, lineWidth: 1))
                             }
                         }
                     }
+                    .padding(10)
+                    .frame(width: rightW)
+                    .frame(maxHeight: .infinity)
+                    .background(palette.surface)
+                    .cornerRadius(AppTheme.outerRadius)
+                    .overlay(RoundedRectangle(cornerRadius: AppTheme.outerRadius).stroke(palette.border, lineWidth: 1))
                 }
-                .padding(14)
-                .background(palette.surface)
-                .cornerRadius(AppTheme.outerRadius)
-                .overlay(RoundedRectangle(cornerRadius: AppTheme.outerRadius).stroke(palette.border, lineWidth: 1))
 
+                if let memoryFeedback {
+                    statusBanner(memoryFeedback, isError: false)
+                }
+            }
+            .padding(.horizontal, hPad)
+            .padding(.vertical, 10)
+        }
+    }
+
+    // MARK: - Tab 3: 接口设置（双栏紧凑布局：左 CLI 订阅网关 + 右 API 直连，一屏全显无裁切）
+    private var settingsTabBody: some View {
+        GeometryReader { geo in
+            let hPad: CGFloat = 14
+            let spacing: CGFloat = 10
+            let contentW = max(320, geo.size.width - hPad * 2)
+            let colW = ((contentW - spacing) * 0.5).rounded(.down)
+            let rightW = max(140, contentW - spacing - colW)
+
+            ScrollView {
                 VStack(alignment: .leading, spacing: 10) {
-                    Text("长停笔检测阈值（判定卡顿耗时）")
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundColor(palette.textSecondary)
-
-                    HStack(spacing: 8) {
-                        ForEach(AIReviewConfig.allowedPauseThresholds, id: \.self) { sec in
-                            let isSelected = config.pauseThresholdSec == sec
-                            Button {
-                                config.pauseThresholdSec = sec
-                            } label: {
-                                Text("\(sec)s")
-                                    .font(.system(size: 12.5, weight: isSelected ? .semibold : .medium))
-                                    .monospacedDigit()
-                                    .frame(maxWidth: .infinity)
-                                    .padding(.vertical, 8)
-                                    .foregroundColor(isSelected ? palette.activeFg : palette.textPrimary)
-                                    .background(isSelected ? palette.activeBg : palette.muted)
-                                    .cornerRadius(AppTheme.innerRadius)
-                                    .overlay(
-                                        RoundedRectangle(cornerRadius: AppTheme.innerRadius)
-                                            .stroke(isSelected ? palette.activeBg : palette.border, lineWidth: 1)
-                                    )
+                    // 顶排：默认复盘通道 + 长停笔阈值
+                    HStack(spacing: 10) {
+                        VStack(alignment: .leading, spacing: 5) {
+                            Text("默认工作通道")
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundColor(palette.textSecondary)
+                            HStack(spacing: 6) {
+                                ForEach(AIReviewMode.allCases) { mode in
+                                    let isSelected = config.preferredMode == mode
+                                    Button {
+                                        config.preferredMode = mode
+                                        config.save()
+                                    } label: {
+                                        Text(mode.shortLabel)
+                                            .font(.system(size: 11.5, weight: isSelected ? .semibold : .medium))
+                                            .lineLimit(1)
+                                            .frame(maxWidth: .infinity)
+                                            .padding(.vertical, 6)
+                                            .foregroundColor(isSelected ? palette.activeFg : palette.textPrimary)
+                                            .background(isSelected ? palette.activeBg : palette.muted)
+                                            .cornerRadius(AppTheme.innerRadius)
+                                    }
+                                    .buttonStyle(.plain)
+                                }
                             }
-                            .buttonStyle(.plain)
                         }
+                        .frame(maxWidth: .infinity)
+
+                        VStack(alignment: .leading, spacing: 5) {
+                            Text("长停笔判定阈值")
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundColor(palette.textSecondary)
+                            HStack(spacing: 5) {
+                                ForEach(AIReviewConfig.allowedPauseThresholds, id: \.self) { sec in
+                                    let isSelected = config.pauseThresholdSec == sec
+                                    Button {
+                                        config.pauseThresholdSec = sec
+                                        config.save()
+                                    } label: {
+                                        Text("\(sec)s")
+                                            .font(.system(size: 11.5, weight: isSelected ? .semibold : .medium))
+                                            .monospacedDigit()
+                                            .frame(width: 44)
+                                            .padding(.vertical, 6)
+                                            .foregroundColor(isSelected ? palette.activeFg : palette.textPrimary)
+                                            .background(isSelected ? palette.activeBg : palette.muted)
+                                            .cornerRadius(AppTheme.innerRadius)
+                                    }
+                                    .buttonStyle(.plain)
+                                }
+                            }
+                        }
+                    }
+                    .padding(10)
+                    .background(palette.surface)
+                    .cornerRadius(AppTheme.outerRadius)
+                    .overlay(RoundedRectangle(cornerRadius: AppTheme.outerRadius).stroke(palette.border, lineWidth: 1))
+
+                    // 中排双栏：左 CLI 订阅网关直连 / 右 API 直连
+                    HStack(alignment: .top, spacing: spacing) {
+                        cliGatewaySettingsCard
+                            .frame(width: colW, alignment: .topLeading)
+                        apiDirectSettingsCard
+                            .frame(width: rightW, alignment: .topLeading)
+                    }
+
+                    if let settingsFeedback {
+                        statusBanner(settingsFeedback, isError: settingsFeedback.contains("失败") || settingsFeedback.contains("未配置"))
                     }
                 }
-                .padding(14)
-                .background(palette.surface)
-                .cornerRadius(AppTheme.outerRadius)
-                .overlay(RoundedRectangle(cornerRadius: AppTheme.outerRadius).stroke(palette.border, lineWidth: 1))
+                .padding(.horizontal, hPad)
+                .padding(.vertical, 10)
+            }
+        }
+    }
 
-                HStack(spacing: 10) {
-                    Button {
-                        saveConfiguration()
-                    } label: {
-                        Text("保存配置")
-                            .font(.system(size: 13.5, weight: .semibold))
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 10)
-                            .foregroundColor(palette.activeFg)
-                            .background(palette.activeBg)
-                            .cornerRadius(AppTheme.innerRadius)
-                    }
-                    .buttonStyle(.plain)
+    private var cliGatewaySettingsCard: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text("CLI 订阅网关直连")
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .foregroundColor(palette.textPrimary)
+                Spacer()
+                Text(gatewayTokenSaved ? "钥匙串已存口令" : "无口令/可选")
+                    .font(.system(size: 10.5, weight: .medium))
+                    .foregroundColor(palette.textSecondary)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2)
+                    .background(palette.muted)
+                    .cornerRadius(4)
+            }
 
-                    Button {
-                        testAPIConnection()
-                    } label: {
-                        HStack(spacing: 6) {
-                            if isTestingConnection {
-                                ProgressView()
-                            }
-                            Text(isTestingConnection ? "测试中..." : "测试连接")
+            Text("本机 / 云主机跑 cli_gateway 直调订阅 CLI")
+                .font(.system(size: 10.5))
+                .foregroundColor(palette.textSecondary)
+                .lineLimit(1)
+
+            labeledField(title: "Gateway URL", text: $config.gatewayURL, placeholder: AIReviewConfig.defaultGatewayURL)
+
+            VStack(alignment: .leading, spacing: 4) {
+                Text("CLI 后端")
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundColor(palette.textSecondary)
+                HStack(spacing: 5) {
+                    ForEach(CLIBackendPreset.allCases) { backend in
+                        let isSelected = config.cliBackend == backend
+                        Button {
+                            config.cliBackend = backend
+                        } label: {
+                            Text(backend.label)
+                                .font(.system(size: 11.5, weight: isSelected ? .semibold : .medium))
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 6)
+                                .foregroundColor(isSelected ? palette.activeFg : palette.textPrimary)
+                                .background(isSelected ? palette.activeBg : palette.muted)
+                                .cornerRadius(AppTheme.innerRadius)
                         }
-                        .font(.system(size: 13.5, weight: .medium))
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+
+            VStack(alignment: .leading, spacing: 4) {
+                Text("访问口令 (Keychain: provider.cliGateway)")
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundColor(palette.textSecondary)
+                HStack(spacing: 6) {
+                    SecureField(
+                        gatewayTokenSaved ? "已存口令（留空沿用）" : "Bearer Token（若网关开启校验）",
+                        text: $gatewayTokenDraft
+                    )
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled(true)
+                    .font(.system(size: 12.5))
+                    .foregroundColor(palette.textPrimary)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 7)
+                    .background(palette.muted)
+                    .cornerRadius(AppTheme.innerRadius)
+                    .overlay(RoundedRectangle(cornerRadius: AppTheme.innerRadius).stroke(palette.border, lineWidth: 1))
+
+                    if gatewayTokenSaved {
+                        Button("清除") {
+                            try? keychain.deleteGatewayToken()
+                            gatewayTokenSaved = false
+                            gatewayTokenDraft = ""
+                            settingsFeedback = "已移除 CLI 网关访问口令"
+                        }
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundColor(AppTheme.destructive)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 7)
+                        .background(palette.muted)
+                        .cornerRadius(AppTheme.innerRadius)
+                    }
+                }
+            }
+
+            HStack(spacing: 8) {
+                Button {
+                    saveGatewayConfiguration()
+                } label: {
+                    Text("保存网关配置")
+                        .font(.system(size: 12, weight: .semibold))
                         .frame(maxWidth: .infinity)
-                        .padding(.vertical, 10)
+                        .padding(.vertical, 8)
+                        .foregroundColor(palette.activeFg)
+                        .background(palette.activeBg)
+                        .cornerRadius(AppTheme.innerRadius)
+                }
+                .buttonStyle(.plain)
+
+                Button {
+                    testGatewayHealth()
+                } label: {
+                    Text(isTestingGateway ? "检测中..." : "测试 /health")
+                        .font(.system(size: 12, weight: .medium))
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 8)
                         .foregroundColor(palette.textPrimary)
                         .background(palette.muted)
                         .cornerRadius(AppTheme.innerRadius)
                         .overlay(RoundedRectangle(cornerRadius: AppTheme.innerRadius).stroke(palette.border, lineWidth: 1))
-                    }
-                    .buttonStyle(.plain)
-                    .disabled(isTestingConnection)
                 }
-
-                if let settingsFeedback {
-                    statusBanner(settingsFeedback, isError: settingsFeedback.contains("失败") || settingsFeedback.contains("未配置"))
-                }
+                .buttonStyle(.plain)
+                .disabled(isTestingGateway)
             }
-            .padding(16)
         }
+        .padding(11)
+        .background(palette.surface)
+        .cornerRadius(AppTheme.outerRadius)
+        .overlay(RoundedRectangle(cornerRadius: AppTheme.outerRadius).stroke(config.preferredMode == .cliGateway ? palette.activeBg : palette.border, lineWidth: config.preferredMode == .cliGateway ? 1.5 : 1))
     }
 
-    // MARK: - Tab 3: 历史报告
+    private var apiDirectSettingsCard: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text("API 直连（独立运行）")
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .foregroundColor(palette.textPrimary)
+                Spacer()
+                if keySavedForCurrentProvider {
+                    Text("钥匙串已存 Key")
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .foregroundColor(palette.activeFg)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(palette.activeBg)
+                        .cornerRadius(4)
+                }
+            }
+
+            HStack(spacing: 6) {
+                ForEach(AIAPIProvider.allCases) { provider in
+                    let isSelected = config.apiProvider == provider
+                    Button {
+                        switchProvider(to: provider)
+                    } label: {
+                        Text(provider.label)
+                            .font(.system(size: 11.5, weight: isSelected ? .semibold : .medium))
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 6)
+                            .foregroundColor(isSelected ? palette.activeFg : palette.textPrimary)
+                            .background(isSelected ? palette.activeBg : palette.muted)
+                            .cornerRadius(AppTheme.innerRadius)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+
+            labeledField(title: "Base URL", text: $config.baseURL, placeholder: config.apiProvider.defaultBaseURL)
+            labeledField(title: "模型名称 (Model)", text: $config.model, placeholder: config.apiProvider.defaultModel)
+
+            VStack(alignment: .leading, spacing: 4) {
+                Text("API Key（Keychain 隔离加密存储）")
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundColor(palette.textSecondary)
+                HStack(spacing: 6) {
+                    SecureField(
+                        keySavedForCurrentProvider ? "已保存（留空沿用）" : "sk-... / AIza...",
+                        text: $apiKeyDraft
+                    )
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled(true)
+                    .font(.system(size: 12.5))
+                    .foregroundColor(palette.textPrimary)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 7)
+                    .background(palette.muted)
+                    .cornerRadius(AppTheme.innerRadius)
+                    .overlay(RoundedRectangle(cornerRadius: AppTheme.innerRadius).stroke(palette.border, lineWidth: 1))
+
+                    if keySavedForCurrentProvider {
+                        Button("清除") {
+                            clearCurrentAPIKey()
+                        }
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundColor(AppTheme.destructive)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 7)
+                        .background(palette.muted)
+                        .cornerRadius(AppTheme.innerRadius)
+                    }
+                }
+            }
+
+            HStack(spacing: 8) {
+                Button {
+                    saveConfiguration()
+                } label: {
+                    Text("保存 API 配置")
+                        .font(.system(size: 12, weight: .semibold))
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 8)
+                        .foregroundColor(palette.activeFg)
+                        .background(palette.activeBg)
+                        .cornerRadius(AppTheme.innerRadius)
+                }
+                .buttonStyle(.plain)
+
+                Button {
+                    testAPIConnection()
+                } label: {
+                    Text(isTestingConnection ? "测试中..." : "测试连接")
+                        .font(.system(size: 12, weight: .medium))
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 8)
+                        .foregroundColor(palette.textPrimary)
+                        .background(palette.muted)
+                        .cornerRadius(AppTheme.innerRadius)
+                        .overlay(RoundedRectangle(cornerRadius: AppTheme.innerRadius).stroke(palette.border, lineWidth: 1))
+                }
+                .buttonStyle(.plain)
+                .disabled(isTestingConnection)
+            }
+        }
+        .padding(11)
+        .background(palette.surface)
+        .cornerRadius(AppTheme.outerRadius)
+        .overlay(RoundedRectangle(cornerRadius: AppTheme.outerRadius).stroke(config.preferredMode == .apiDirect ? palette.activeBg : palette.border, lineWidth: config.preferredMode == .apiDirect ? 1.5 : 1))
+    }
+
+    // MARK: - Tab 4: 历史报告
     private var historyTabBody: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 10) {
@@ -655,7 +1068,7 @@ public struct AIReviewSheetView: View {
                         Text("暂无已保存的复盘报告")
                             .font(.system(size: 14, weight: .medium))
                             .foregroundColor(palette.textPrimary)
-                        Text("可通过「API 直连」自动生成，或在投喂官方 App 后点「粘贴官方 App 回复入库」保存")
+                        Text("可通过「CLI 网关」或「API 直连」自动生成，或在投喂官方 App 后粘贴回复入库")
                             .font(.system(size: 12))
                             .foregroundColor(palette.textSecondary)
                             .multilineTextAlignment(.center)
@@ -735,17 +1148,17 @@ public struct AIReviewSheetView: View {
 
     // MARK: - 辅助视图与弹窗
     private func labeledField(title: String, text: Binding<String>, placeholder: String) -> some View {
-        VStack(alignment: .leading, spacing: 5) {
+        VStack(alignment: .leading, spacing: 4) {
             Text(title)
-                .font(.system(size: 11.5, weight: .medium))
+                .font(.system(size: 11, weight: .medium))
                 .foregroundColor(palette.textSecondary)
             TextField(placeholder, text: text)
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled(true)
-                .font(.system(size: 13))
+                .font(.system(size: 12.5))
                 .foregroundColor(palette.textPrimary)
-                .padding(.horizontal, 10)
-                .padding(.vertical, 8)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 7)
                 .background(palette.muted)
                 .cornerRadius(AppTheme.innerRadius)
                 .overlay(RoundedRectangle(cornerRadius: AppTheme.innerRadius).stroke(palette.border, lineWidth: 1))
@@ -905,12 +1318,56 @@ public struct AIReviewSheetView: View {
     private func triggerSubscriptionShare() {
         recomputeAnalyticsAndPreviews()
         guard let summary else { return }
-        let pack = service.prepareSubscriptionSharePack(summary: summary, pages: renderedPages, copyPromptToPasteboard: true)
+        let pack = service.prepareSubscriptionSharePack(
+            summary: summary,
+            pages: renderedPages,
+            memoryContext: memoryStore.buildCrossAIContext(),
+            copyPromptToPasteboard: true
+        )
         var items: [Any] = pack.images
         items.append(pack.prompt)
         shareActivityItems = items
-        toastText = "已复制结构化诊断 Prompt 至剪贴板，请在分享面板选择 ChatGPT / Gemini 发送"
+        toastText = "已复制含跨 AI 记忆的诊断 Prompt，请在分享面板选择 ChatGPT / Gemini"
         showShareSheet = true
+    }
+
+    private func runGatewayDirectReview() {
+        recomputeAnalyticsAndPreviews()
+        guard let summary else { return }
+        config.save()
+
+        isAnalyzingRemote = true
+        analyzeError = nil
+        toastText = nil
+        let jpegs = renderedPages.map(\.jpegData)
+        let fullPrompt = "\(memoryStore.buildCrossAIContext())\n\n---\n\n\(summary.prompt)"
+        let token = keychain.loadGatewayToken() ?? ""
+
+        Task { @MainActor in
+            do {
+                let reportText = try await service.analyzeWithGateway(
+                    config: config,
+                    token: token,
+                    prompt: fullPrompt,
+                    jpegImages: jpegs
+                )
+                let record = AIReportRecord(
+                    sessionId: summary.sessionId,
+                    paperTitle: summary.paperTitle,
+                    scopeLabel: summary.scope.label,
+                    sourceMode: .cliGateway,
+                    modelLabel: "CLI · \(config.cliBackend.label)",
+                    promptSnapshot: fullPrompt,
+                    markdownReport: reportText
+                )
+                try? reportStore.saveReport(record)
+                activeReportText = reportText
+                toastText = "CLI 订阅网关复盘完成并已保存至「历史报告」"
+            } catch {
+                analyzeError = error.localizedDescription
+            }
+            isAnalyzingRemote = false
+        }
     }
 
     private func runAPIDirectReview() {
@@ -922,17 +1379,18 @@ public struct AIReviewSheetView: View {
             return
         }
 
-        isAnalyzingAPI = true
+        isAnalyzingRemote = true
         analyzeError = nil
         toastText = nil
         let jpegs = renderedPages.map(\.jpegData)
+        let fullPrompt = "\(memoryStore.buildCrossAIContext())\n\n---\n\n\(summary.prompt)"
 
         Task { @MainActor in
             do {
                 let reportText = try await service.analyzeWithAPI(
                     config: config,
                     apiKey: key,
-                    prompt: summary.prompt,
+                    prompt: fullPrompt,
                     jpegImages: jpegs
                 )
                 let record = AIReportRecord(
@@ -941,7 +1399,7 @@ public struct AIReviewSheetView: View {
                     scopeLabel: summary.scope.label,
                     sourceMode: .apiDirect,
                     modelLabel: "\(config.apiProvider.label) · \(config.model)",
-                    promptSnapshot: summary.prompt,
+                    promptSnapshot: fullPrompt,
                     markdownReport: reportText
                 )
                 try? reportStore.saveReport(record)
@@ -950,7 +1408,7 @@ public struct AIReviewSheetView: View {
             } catch {
                 analyzeError = error.localizedDescription
             }
-            isAnalyzingAPI = false
+            isAnalyzingRemote = false
         }
     }
 
@@ -968,6 +1426,44 @@ public struct AIReviewSheetView: View {
         settingsFeedback = nil
     }
 
+    private func saveGatewayConfiguration() {
+        config.save()
+        let trimmed = gatewayTokenDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+        do {
+            if !trimmed.isEmpty {
+                try keychain.saveGatewayToken(trimmed)
+                gatewayTokenDraft = ""
+            }
+            gatewayTokenSaved = keychain.hasGatewayToken()
+            settingsFeedback = "CLI 网关配置已保存（后端: \(config.cliBackend.label)）" + (gatewayTokenSaved ? "，口令已存入 Keychain" : "")
+        } catch {
+            settingsFeedback = "保存网关口令失败：\(error.localizedDescription)"
+        }
+    }
+
+    private func testGatewayHealth() {
+        config.save()
+        let draft = gatewayTokenDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+        let activeToken = draft.isEmpty ? (keychain.loadGatewayToken() ?? "") : draft
+        if !draft.isEmpty {
+            try? keychain.saveGatewayToken(draft)
+            gatewayTokenDraft = ""
+            gatewayTokenSaved = keychain.hasGatewayToken()
+        }
+
+        isTestingGateway = true
+        settingsFeedback = nil
+        Task { @MainActor in
+            do {
+                let status = try await service.testGatewayHealth(config: config, token: activeToken)
+                settingsFeedback = status
+            } catch {
+                settingsFeedback = "网关检测失败：\(error.localizedDescription)"
+            }
+            isTestingGateway = false
+        }
+    }
+
     private func saveConfiguration() {
         config.save()
         let trimmedKey = apiKeyDraft.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -977,7 +1473,7 @@ public struct AIReviewSheetView: View {
                 apiKeyDraft = ""
             }
             keySavedForCurrentProvider = keychain.hasKey(for: config.apiProvider)
-            settingsFeedback = "配置已保存" + (keySavedForCurrentProvider ? "（密钥已安全存入系统钥匙串）" : "")
+            settingsFeedback = "API 配置已保存" + (keySavedForCurrentProvider ? "（密钥已安全存入系统钥匙串）" : "")
         } catch {
             settingsFeedback = "保存密钥失败：\(error.localizedDescription)"
         }
