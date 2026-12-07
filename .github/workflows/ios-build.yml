@@ -8,6 +8,10 @@ on:
       - "schemas/**"
       - ".github/workflows/ios-build.yml"
 
+permissions:
+  contents: read
+  issues: write
+
 jobs:
   build-and-test-ipados:
     name: Build, Test & Package ExamPad.ipa (macOS)
@@ -19,8 +23,9 @@ jobs:
 
       - name: Select Xcode & print toolchain info
         run: |
-          xcodebuild -version
-          swift --version
+          mkdir -p build
+          xcodebuild -version | tee build/env.log
+          swift --version | tee -a build/env.log
 
       - name: Install XcodeGen
         run: |
@@ -55,23 +60,28 @@ jobs:
           echo "Selected iPad Simulator UDID: $SIM_ID"
 
       - name: Run XCTest unit suite on iPad Simulator
+        id: xctest
         working-directory: ios
         run: |
+          set -o pipefail
           xcodebuild test \
             -project ExamPad.xcodeproj \
             -scheme ExamPad \
             -destination "platform=iOS Simulator,id=${{ steps.sim.outputs.udid }}" \
             -resultBundlePath ../build/ExamPadTests.xcresult \
-            CODE_SIGNING_ALLOWED=NO
+            CODE_SIGNING_ALLOWED=NO 2>&1 | tee ../build/test.log
 
-      - name: Validate exported events.jsonl schema contract (if fixture present)
+      - name: Validate sample events.jsonl schema contract
+        id: schema
         run: |
           python3 -m pip install --quiet jsonschema
-          python3 -B schemas/validate.py schemas/sample.events.jsonl
+          python3 -B schemas/validate.py schemas/sample.events.jsonl 2>&1 | tee build/schema.log
 
       - name: Build Release ExamPad.app (unsigned for Sideloadly / AltStore)
+        id: release
         working-directory: ios
         run: |
+          set -o pipefail
           xcodebuild build \
             -project ExamPad.xcodeproj \
             -scheme ExamPad \
@@ -80,9 +90,10 @@ jobs:
             -derivedDataPath ../build/DerivedData \
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
-            CODE_SIGN_IDENTITY=""
+            CODE_SIGN_IDENTITY="" 2>&1 | tee ../build/release.log
 
       - name: Package ExamPad-unsigned.ipa
+        id: ipa
         run: |
           APP_PATH="build/DerivedData/Build/Products/Release-iphoneos/ExamPad.app"
           test -d "$APP_PATH"
@@ -90,7 +101,7 @@ jobs:
           mkdir -p build/ipa_stage/Payload
           cp -R "$APP_PATH" build/ipa_stage/Payload/
           (cd build/ipa_stage && zip -qr ../ExamPad-unsigned.ipa Payload)
-          ls -lh build/ExamPad-unsigned.ipa
+          ls -lh build/ExamPad-unsigned.ipa | tee build/ipa.log
 
       - name: Upload ExamPad-unsigned.ipa Artifact
         uses: actions/upload-artifact@v4
@@ -98,3 +109,38 @@ jobs:
           name: ExamPad-iPadOS-unsigned-ipa
           path: build/ExamPad-unsigned.ipa
           retention-days: 30
+
+      - name: Post build summary to repo issue
+        if: always()
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          JOB_STATUS: ${{ job.status }}
+          OUT_XCTEST: ${{ steps.xctest.outcome }}
+          OUT_SCHEMA: ${{ steps.schema.outcome }}
+          OUT_RELEASE: ${{ steps.release.outcome }}
+          OUT_IPA: ${{ steps.ipa.outcome }}
+        run: |
+          python3 - <<'PY'
+          import os, pathlib, re
+          out = []
+          out.append(f"Run: #{os.environ.get('GITHUB_RUN_NUMBER')} | Commit: `{os.environ.get('GITHUB_SHA','')[:10]}` | Status: **{os.environ.get('JOB_STATUS')}**")
+          out.append(f"Steps: xctest=`{os.environ.get('OUT_XCTEST')}` schema=`{os.environ.get('OUT_SCHEMA')}` release=`{os.environ.get('OUT_RELEASE')}` ipa=`{os.environ.get('OUT_IPA')}`")
+          out.append(f"Run URL: https://github.com/{os.environ.get('GITHUB_REPOSITORY')}/actions/runs/{os.environ.get('GITHUB_RUN_ID')}")
+          for fname in ["env.log", "schema.log", "ipa.log"]:
+              p = pathlib.Path("build") / fname
+              if p.exists():
+                  out.append(f"\n### {fname}\n```text\n" + p.read_text(errors="replace")[-1500:] + "\n```")
+          for fname in ["test.log", "release.log"]:
+              p = pathlib.Path("build") / fname
+              if p.exists():
+                  txt = p.read_text(errors="replace")
+                  lines = txt.splitlines()
+                  errs = [l for l in lines if re.search(r"error:|TEST FAILED|Test Case .* (passed|failed)|Executed \d+ test|BUILD (SUCCEEDED|FAILED)", l)]
+                  snippet = "\n".join(errs[-60:]) if errs else "\n".join(lines[-40:])
+                  out.append(f"\n### {fname} (key lines)\n```text\n" + snippet[-4000:] + "\n```")
+          pathlib.Path("build/report.md").write_text("\n".join(out), encoding="utf-8")
+          PY
+          gh issue create \
+            --title "CI Build #${{ github.run_number }} (${{ job.status }}) [${{ github.sha }}]" \
+            --body-file build/report.md || true
