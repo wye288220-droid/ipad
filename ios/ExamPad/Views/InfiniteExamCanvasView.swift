@@ -205,6 +205,9 @@ public struct InfiniteExamCanvasView: UIViewRepresentable {
                 DispatchQueue.main.async {
                     coord.scrollToCanvasRect(rect, animated: true, store: store)
                 }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.40) {
+                    coord.scrollToCanvasRect(rect, animated: false, store: store)
+                }
             }
         } else if targetStageWidth > 50, abs(targetStageWidth - coord.lastTargetStageWidth) > 24 {
             coord.lastTargetStageWidth = targetStageWidth
@@ -533,20 +536,34 @@ public struct InfiniteExamCanvasView: UIViewRepresentable {
             guard effW > 40 else { return }
             let bounds = CanvasCoords.getPaperBounds(layoutMap: store.layoutMap)
             var zoom = max(0.35, scrollView.zoomScale)
-            let fitZoom = CGFloat(CanvasCoords.clampZoom((effW - 36.0) / bounds.width))
+            let fitZoom = CGFloat(CanvasCoords.clampZoom((effW - 32.0) / bounds.width))
             if bounds.width * Double(zoom) > effW - 16.0 {
                 zoom = fitZoom
-                scrollView.setZoomScale(zoom, animated: animated)
             }
-            let targetX = max(0, bounds.minX * Double(zoom) - max(18.0, (effW - bounds.width * Double(zoom)) / 2.0))
+            let contentW = max(Double(containerView?.bounds.width ?? 2400.0) * Double(zoom), Double(scrollView.contentSize.width))
+            let contentH = max(Double(containerView?.bounds.height ?? 3200.0) * Double(zoom), Double(scrollView.contentSize.height))
+            let targetX = max(0, bounds.minX * Double(zoom) - max(16.0, (effW - bounds.width * Double(zoom)) / 2.0))
             let targetY = max(0, Double(rect.midY) * Double(zoom) - effH * 0.44)
-            let maxX = max(0, Double(scrollView.contentSize.width) - effW)
-            let maxY = max(0, Double(scrollView.contentSize.height) - effH)
-            scrollView.setContentOffset(
-                CGPoint(x: min(maxX, targetX), y: min(maxY, targetY)),
-                animated: animated
-            )
-            syncViewportState(scrollView, emitEvent: false)
+            let maxX = max(0, contentW - effW)
+            let maxY = max(0, contentH - effH)
+            let finalOffset = CGPoint(x: min(maxX, targetX), y: min(maxY, targetY))
+
+            let apply = {
+                if abs(scrollView.zoomScale - zoom) > 0.002 {
+                    scrollView.zoomScale = zoom
+                }
+                scrollView.contentOffset = finalOffset
+            }
+            if animated {
+                UIView.animate(withDuration: 0.28, delay: 0, options: [.beginFromCurrentState, .curveEaseOut], animations: apply) { _ in
+                    self.updateVisiblePDFTiles(store: store)
+                    self.syncViewportState(scrollView, emitEvent: false)
+                }
+            } else {
+                apply()
+                updateVisiblePDFTiles(store: store)
+                syncViewportState(scrollView, emitEvent: false)
+            }
         }
 
         func updateAIOverlayIfNeeded(
