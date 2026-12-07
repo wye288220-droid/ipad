@@ -80,6 +80,8 @@ public struct AnalyticsEraseItem: Equatable, Identifiable, Sendable {
     public let questionId: String?
     public let rect: [Double]
     public let erasedStrokeIds: [String]
+
+    public var id: String { eventId }
 }
 
 public struct ExamAnalyticsSummary: Equatable, Sendable {
