@@ -769,7 +769,7 @@ public struct ExamWorkspaceView: View {
                     Text(label)
                         .font(.system(size: fontSize, weight: isActive ? .semibold : .medium))
                 }
-                .frame(minWidth: width, height: height)
+                .frame(minWidth: width, minHeight: height, maxHeight: height)
 
                 if let tipColor {
                     Circle()
