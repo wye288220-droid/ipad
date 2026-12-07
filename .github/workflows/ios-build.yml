@@ -95,10 +95,10 @@ jobs:
           import os, shutil, subprocess, glob
 
           names = [
-              "01_ai_review_subscription.jpg",
-              "02_ai_review_api_direct.jpg",
-              "03_ai_review_settings.jpg",
-              "04_ai_review_dark_mode.jpg",
+              "01_v13_seamless_paper.jpg",
+              "02_v13_inline_chat_drawer.jpg",
+              "03_v13_memory_archive.jpg",
+              "04_v13_cli_gateway_settings.jpg",
           ]
           out_dir = os.path.abspath("../build/previews")
           os.makedirs(out_dir, exist_ok=True)
@@ -205,7 +205,7 @@ jobs:
             -sdk iphoneos \
             -derivedDataPath ../build/DerivedData \
             CODE_SIGNING_ALLOWED=NO \
-            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_REQUIRED=NO \
             CODE_SIGN_IDENTITY="" 2>&1 | tee ../build/release.log
 
       - name: Package ExamPad-unsigned.ipa

@@ -17,6 +17,7 @@ private final class MockHTTPTransport: HTTPTransport, @unchecked Sendable {
 
 private final class InMemoryAPIKeyStore: APIKeyStore, @unchecked Sendable {
     private var storage: [AIAPIProvider: String] = [:]
+    private var gatewayToken: String?
 
     func saveKey(_ key: String, for provider: AIAPIProvider) throws {
         storage[provider] = key
@@ -32,6 +33,22 @@ private final class InMemoryAPIKeyStore: APIKeyStore, @unchecked Sendable {
 
     func hasKey(for provider: AIAPIProvider) -> Bool {
         !(storage[provider] ?? "").isEmpty
+    }
+
+    func saveGatewayToken(_ token: String) throws {
+        gatewayToken = token
+    }
+
+    func loadGatewayToken() -> String? {
+        gatewayToken
+    }
+
+    func deleteGatewayToken() throws {
+        gatewayToken = nil
+    }
+
+    func hasGatewayToken() -> Bool {
+        !(gatewayToken ?? "").isEmpty
     }
 }
 
@@ -220,7 +237,7 @@ final class AIReviewTests: XCTestCase {
             paperTitle: paper.paperTitle,
             mode: store.mode,
             events: store.events,
-            layoutMap: paper.layoutMap,
+            layoutMap: store.layoutMap,
             strokeStyles: store.strokeStyles,
             questionIds: store.questionIds
         )
@@ -378,10 +395,187 @@ final class AIReviewTests: XCTestCase {
             apiProvider: .geminiNative,
             baseURL: "https://generativelanguage.googleapis.com/v1beta",
             model: "gemini-2.5-flash",
+            gatewayURL: "http://192.168.0.2:8788",
+            cliBackend: .codex,
             pauseThresholdSec: 45
         )
         cfg.save(to: defaults)
         let loadedCfg = AIReviewConfig.loadSaved(defaults: defaults)
         XCTAssertEqual(loadedCfg, cfg)
+    }
+
+    // 5. v1.3 无缝去页码与像素紧裁单测
+    @MainActor
+    func testSeamlessTrimRemovesPageNumbersAndShrinksHeight() throws {
+        let suite = "exampad_seamless_test_\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        XCTAssertTrue(SeamlessMergeSettings.isEnabled(defaults: defaults))
+        SeamlessMergeSettings.setEnabled(false, defaults: defaults)
+        XCTAssertFalse(SeamlessMergeSettings.isEnabled(defaults: defaults))
+        SeamlessMergeSettings.setEnabled(true, defaults: defaults)
+        XCTAssertTrue(SeamlessMergeSettings.isEnabled(defaults: defaults))
+
+        let pdfData = MockExamPDFGenerator.generateMockPaperData()
+        guard let seamlessPaper = PDFStripRenderer.loadPaper(pdfData: pdfData, title: "无缝卷.pdf", seamless: true),
+              let normalPaper = PDFStripRenderer.loadPaper(pdfData: pdfData, title: "原页卷.pdf", seamless: false) else {
+            XCTFail("模拟 PDF 加载失败")
+            return
+        }
+
+        XCTAssertEqual(seamlessPaper.slices.count, 3)
+        XCTAssertTrue(seamlessPaper.isSeamless)
+        XCTAssertFalse(normalPaper.isSeamless)
+
+        // 验证相邻页紧贴衔接 (gapY == 0.0)
+        XCTAssertEqual(seamlessPaper.slices[1].canvasCGRect.minY, seamlessPaper.slices[0].canvasCGRect.maxY, accuracy: 0.02)
+        XCTAssertEqual(seamlessPaper.slices[2].canvasCGRect.minY, seamlessPaper.slices[1].canvasCGRect.maxY, accuracy: 0.02)
+
+        // 验证第 1 / 2 页均成功裁掉底部页码区域 (trimBottom > 150pt)
+        XCTAssertGreaterThan(seamlessPaper.slices[0].trimBottom, 150.0)
+        XCTAssertGreaterThan(seamlessPaper.slices[1].trimBottom, 150.0)
+        XCTAssertLessThan(seamlessPaper.totalCanvasHeight, normalPaper.totalCanvasHeight - 300.0)
+    }
+
+    // 6. v1.3 LearningMemoryStore 跨 AI 本地记忆持久化与上下文拼装单测
+    @MainActor
+    func testLearningMemoryStorePersistenceAndCrossAIContext() throws {
+        let tmpDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("exampad_mem_\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tmpDir) }
+
+        let store = LearningMemoryStore(directoryURL: tmpDir)
+        try store.saveUserCustomNotes("比重差先看方向再算数值，首位接近再精算。")
+
+        let thread = store.createOrFocusThread(
+            paperHash: "hash_p1",
+            paperTitle: "2026 联考模拟.pdf",
+            questionLabel: "第 1 题",
+            canvasRect: CGRect(x: 600, y: 495, width: 794, height: 180)
+        )
+        _ = try store.appendTurn(
+            threadId: thread.id,
+            role: .user,
+            content: "这题总是把基期与现期看反",
+            channelLabel: "CLI 网关",
+            modelLabel: "codex"
+        )
+        _ = try store.appendTurn(
+            threadId: thread.id,
+            role: .assistant,
+            content: "在题干年份下标注 24 -> 25 箭头即可避免方向弄反。",
+            channelLabel: "CLI 网关",
+            modelLabel: "codex"
+        )
+
+        try store.addLedgerEntry(MistakeLedgerEntry(
+            paperHash: "hash_p1",
+            paperTitle: "2026 联考模拟.pdf",
+            questionLabel: "第 1 题",
+            moduleTag: "资料分析",
+            errorTags: ["方向看反", "截位偏差"],
+            durationSec: 65,
+            pauseCount: 1,
+            eraseCount: 2,
+            summary: "两期比重差方向看反",
+            takeaway: "先画时间箭头再计算"
+        ))
+
+        // 重建实例检验 threads.json / mistake_ledger.jsonl / learner_memory.md 全量落盘恢复
+        let reloaded = LearningMemoryStore(directoryURL: tmpDir)
+        XCTAssertEqual(reloaded.threadsForPaper(paperHash: "hash_p1").count, 1)
+        XCTAssertEqual(reloaded.threadsForPaper(paperHash: "hash_p1").first?.messages.count, 2)
+        XCTAssertEqual(reloaded.ledger.count, 1)
+        XCTAssertTrue(reloaded.userCustomNotes.contains("比重差先看方向"))
+        XCTAssertTrue(reloaded.learnerMemoryMarkdown.contains("方向看反"))
+
+        let ctx = reloaded.buildCrossAIContext(for: reloaded.threads.first)
+        XCTAssertTrue(ctx.contains("比重差先看方向"))
+        XCTAssertTrue(ctx.contains("方向看反"))
+        XCTAssertTrue(ctx.contains("第 1 题"))
+        XCTAssertTrue(ctx.contains("基期与现期看反"))
+    }
+
+    // 7. v1.3 CLI 订阅网关直连 (/health + 多轮多模态 /v1/chat/completions + 口令脱敏) 单测
+    @MainActor
+    func testCLIGatewayHealthChatAndTokenRedaction() async throws {
+        let transport = MockHTTPTransport()
+        let keyStore = InMemoryAPIKeyStore()
+        try keyStore.saveGatewayToken("gw-secret-token-7788")
+        let service = AIReviewService(transport: transport, keyStore: keyStore)
+
+        let gwConfig = AIReviewConfig(
+            preferredMode: .cliGateway,
+            gatewayURL: "http://192.168.0.2:8788",
+            cliBackend: .codex
+        )
+
+        // 1) GET /health 连通测试
+        transport.handler = { req in
+            let body = #"{"status":"ok","available_backends":["codex","gemini"]}"#
+            let http = HTTPURLResponse(url: req.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!
+            return (Data(body.utf8), http)
+        }
+        let healthStatus = try await service.testGatewayHealth(config: gwConfig)
+        XCTAssertEqual(transport.lastRequest?.httpMethod, "GET")
+        XCTAssertEqual(transport.lastRequest?.url?.absoluteString, "http://192.168.0.2:8788/health")
+        XCTAssertEqual(transport.lastRequest?.value(forHTTPHeaderField: "Authorization"), "Bearer gw-secret-token-7788")
+        XCTAssertTrue(healthStatus.contains("codex"))
+
+        // 2) 多轮多模态 sendChatTurn 走 POST /v1/chat/completions 并携带 cli_backend 与系统记忆
+        transport.handler = { req in
+            let respJson: [String: Any] = [
+                "choices": [["message": ["content": "改用百化分 1/9 可节省 20 秒"]]]
+            ]
+            let data = try JSONSerialization.data(withJSONObject: respJson)
+            let http = HTTPURLResponse(url: req.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!
+            return (data, http)
+        }
+        let thread = QuestionChatThread(
+            paperHash: "hash_q",
+            paperTitle: "模拟卷.pdf",
+            questionLabel: "第 2 题",
+            canvasRect: CanvasRectData(x: 600, y: 690, width: 794, height: 180),
+            messages: [
+                ChatTurn(role: .assistant, content: "上一步已识别为增长率计算", channelLabel: "CLI 网关", modelLabel: "codex")
+            ]
+        )
+        let sampleJpeg = Data([0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10])
+        let reply = try await service.sendChatTurn(
+            config: gwConfig,
+            thread: thread,
+            userMessage: "有没有更快估算？",
+            overlayImages: [sampleJpeg],
+            memoryContext: "历史弱项：截位偏差"
+        )
+        XCTAssertEqual(reply, "改用百化分 1/9 可节省 20 秒")
+        XCTAssertEqual(transport.lastRequest?.httpMethod, "POST")
+        XCTAssertEqual(transport.lastRequest?.url?.absoluteString, "http://192.168.0.2:8788/v1/chat/completions")
+        XCTAssertEqual(transport.lastRequest?.value(forHTTPHeaderField: "Authorization"), "Bearer gw-secret-token-7788")
+        if let reqBody = transport.lastRequest?.httpBody,
+           let json = try JSONSerialization.jsonObject(with: reqBody) as? [String: Any] {
+            XCTAssertEqual(json["cli_backend"] as? String, "codex")
+            let msgs = json["messages"] as? [[String: Any]] ?? []
+            XCTAssertEqual(msgs.first?["role"] as? String, "system")
+            XCTAssertTrue((msgs.first?["content"] as? String ?? "").contains("截位偏差"))
+        } else {
+            XCTFail("Gateway 请求体 JSON 无效")
+        }
+
+        // 3) 网关口令报错脱敏校验
+        transport.handler = { req in
+            let errBody = #"{"detail":"Unauthorized token gw-secret-token-7788"}"#
+            let http = HTTPURLResponse(url: req.url!, statusCode: 401, httpVersion: nil, headerFields: nil)!
+            return (Data(errBody.utf8), http)
+        }
+        do {
+            _ = try await service.testGatewayHealth(config: gwConfig)
+            XCTFail("应抛出 401 错误")
+        } catch {
+            let desc = error.localizedDescription
+            XCTAssertFalse(desc.contains("gw-secret-token-7788"))
+            XCTAssertTrue(desc.contains("***"))
+        }
     }
 }
