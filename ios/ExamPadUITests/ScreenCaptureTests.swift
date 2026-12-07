@@ -19,39 +19,12 @@ final class ScreenCaptureTests: XCTestCase {
         XCTAssertTrue(moreBtn.waitForExistence(timeout: 10), "顶部「更多」按钮未出现")
         Thread.sleep(forTimeInterval: 1.0)
 
-        // 临时关闭「仅 Apple Pencil 写」以便在模拟卷第 1 题旁划出 2 笔演算笔迹
-        moreBtn.tap()
-        let pencilSwitch = app.switches["仅 Apple Pencil 写（笔指分离）"].firstMatch
-        let targetSwitch = pencilSwitch.exists ? pencilSwitch : app.switches.firstMatch
-        if targetSwitch.waitForExistence(timeout: 5), (targetSwitch.value as? String) == "1" {
-            targetSwitch.tap()
-            Thread.sleep(forTimeInterval: 0.3)
-        }
-        app.coordinate(withNormalizedOffset: CGVector(dx: 0.12, dy: 0.5)).tap()
-        Thread.sleep(forTimeInterval: 0.6)
-
-        app.coordinate(withNormalizedOffset: CGVector(dx: 0.42, dy: 0.60))
-            .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.56, dy: 0.63)))
-        Thread.sleep(forTimeInterval: 0.35)
-        app.coordinate(withNormalizedOffset: CGVector(dx: 0.42, dy: 0.66))
-            .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.55, dy: 0.69)))
-        Thread.sleep(forTimeInterval: 0.5)
-
-        // 恢复「仅 Apple Pencil 写」，使单指拖拽可直接平顺滚动长卷
-        moreBtn.tap()
-        if targetSwitch.waitForExistence(timeout: 4), (targetSwitch.value as? String) == "0" {
-            targetSwitch.tap()
-            Thread.sleep(forTimeInterval: 0.3)
-        }
-        app.coordinate(withNormalizedOffset: CGVector(dx: 0.12, dy: 0.5)).tap()
-        Thread.sleep(forTimeInterval: 0.6)
-
         // 1. 慢速上滑至第 1 页末尾与第 2 页开头接缝处，拍摄「无缝去页码长纸」
         app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.80))
-            .press(forDuration: 0.08, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.25)), withVelocity: .slow, thenHoldForDuration: 0.1)
+            .press(forDuration: 0.08, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.22)), withVelocity: .slow, thenHoldForDuration: 0.1)
         Thread.sleep(forTimeInterval: 0.4)
-        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.72))
-            .press(forDuration: 0.08, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.42)), withVelocity: .slow, thenHoldForDuration: 0.1)
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.78))
+            .press(forDuration: 0.08, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.30)), withVelocity: .slow, thenHoldForDuration: 0.1)
         Thread.sleep(forTimeInterval: 0.9)
         try captureAndSave(name: "01_v13_seamless_paper.jpg")
 

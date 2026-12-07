@@ -296,7 +296,7 @@ public enum PDFStripRenderer {
             } else {
                 UIColor.white.setFill()
             }
-            cg.fill(CGRect(origin: .zero, size: targetRect.size))
+            cg.fill(CGRect(origin: .zero, size: targetRect.size).insetBy(dx: -2, dy: -2))
 
             let mediaBox = page.bounds(for: .mediaBox)
             let origW = max(1.0, mediaBox.width)
@@ -344,7 +344,7 @@ public enum PDFStripRenderer {
             } else {
                 AppTheme.palette(for: .light).canvasBgUI.setFill()
             }
-            cg.fill(CGRect(origin: .zero, size: outputSize))
+            cg.fill(CGRect(origin: .zero, size: outputSize).insetBy(dx: -2, dy: -2))
 
             for slice in slices {
                 let sRect = slice.canvasCGRect
@@ -574,8 +574,15 @@ public enum MockExamPDFGenerator {
         mutedColor: UIColor,
         lineColor: UIColor
     ) {
-        drawText(title, rect: CGRect(x: 56, y: 42, width: 580, height: 30), font: titleFont, color: darkColor)
-        drawText(pageLabel, rect: CGRect(x: 640, y: 46, width: 98, height: 24), font: subFont, color: mutedColor)
+        drawText(title, rect: CGRect(x: 56, y: 42, width: 510, height: 30), font: titleFont, color: darkColor)
+        let rightPara = NSMutableParagraphStyle()
+        rightPara.alignment = .right
+        let rightAttrs: [NSAttributedString.Key: Any] = [
+            .font: subFont,
+            .foregroundColor: mutedColor,
+            .paragraphStyle: rightPara
+        ]
+        (pageLabel as NSString).draw(in: CGRect(x: 560, y: 46, width: 178, height: 24), withAttributes: rightAttrs)
         drawText(subtitle, rect: CGRect(x: 56, y: 74, width: 682, height: 22), font: subFont, color: mutedColor)
         let path = UIBezierPath()
         path.move(to: CGPoint(x: 56, y: 104))

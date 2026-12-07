@@ -275,6 +275,7 @@ public final class LearningMemoryStore: ObservableObject {
         )
         threads.insert(newThread, at: 0)
         try? persistThreads()
+        rebuildAndSaveMemoryMarkdown()
         return newThread
     }
 
@@ -307,6 +308,7 @@ public final class LearningMemoryStore: ObservableObject {
     public func deleteThread(id: String) throws {
         threads.removeAll { $0.id == id }
         try persistThreads()
+        rebuildAndSaveMemoryMarkdown()
     }
 
     public func addLedgerEntry(_ entry: MistakeLedgerEntry) throws {
