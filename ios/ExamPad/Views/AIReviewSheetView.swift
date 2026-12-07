@@ -634,10 +634,10 @@ public struct AIReviewSheetView: View {
                         }
 
                         TextEditor(text: $customNotesDraft)
-                            .font(.system(size: 12))
+                            .font(.system(size: 11.5))
                             .foregroundColor(palette.textPrimary)
                             .scrollContentBackground(.hidden)
-                            .frame(height: 110)
+                            .frame(height: 64)
                             .padding(6)
                             .background(palette.muted)
                             .cornerRadius(AppTheme.innerRadius)
@@ -648,12 +648,13 @@ public struct AIReviewSheetView: View {
                             .foregroundColor(palette.textSecondary)
 
                         ScrollView {
-                            Text(memoryStore.learnerMemoryMarkdown)
-                                .font(.system(size: 11.5))
+                            Text(Self.cleanMemoryPreview(memoryStore.learnerMemoryMarkdown))
+                                .font(.system(size: 11))
                                 .foregroundColor(palette.textSecondary)
                                 .frame(maxWidth: .infinity, alignment: .leading)
                                 .textSelection(.enabled)
                         }
+                        .frame(minHeight: 130, maxHeight: .infinity)
                         .padding(8)
                         .background(palette.muted.opacity(0.6))
                         .cornerRadius(AppTheme.innerRadius)
@@ -703,16 +704,16 @@ public struct AIReviewSheetView: View {
                                                     .padding(.vertical, 2)
                                                     .background(palette.activeBg)
                                                     .cornerRadius(4)
-                                                Text(entry.questionLabel)
-                                                    .font(.system(size: 12, weight: .semibold))
-                                                    .foregroundColor(palette.textPrimary)
-                                                    .lineLimit(1)
                                                 Spacer()
                                                 Text("\(entry.durationSec)s · 停\(entry.pauseCount) · 擦\(entry.eraseCount)")
                                                     .font(.system(size: 10.5))
                                                     .monospacedDigit()
                                                     .foregroundColor(palette.textSecondary)
                                             }
+                                            Text(entry.questionLabel)
+                                                .font(.system(size: 12, weight: .semibold))
+                                                .foregroundColor(palette.textPrimary)
+                                                .fixedSize(horizontal: false, vertical: true)
                                             Text(entry.summary)
                                                 .font(.system(size: 11.5))
                                                 .foregroundColor(palette.textPrimary)
@@ -919,13 +920,15 @@ public struct AIReviewSheetView: View {
                 Button {
                     saveGatewayConfiguration()
                 } label: {
+                    let active = config.preferredMode == .cliGateway
                     Text("保存网关配置")
                         .font(.system(size: 12, weight: .semibold))
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 8)
-                        .foregroundColor(palette.activeFg)
-                        .background(palette.activeBg)
+                        .foregroundColor(active ? palette.activeFg : palette.textPrimary)
+                        .background(active ? palette.activeBg : palette.muted)
                         .cornerRadius(AppTheme.innerRadius)
+                        .overlay(RoundedRectangle(cornerRadius: AppTheme.innerRadius).stroke(active ? Color.clear : palette.border, lineWidth: 1))
                 }
                 .buttonStyle(.plain)
 
@@ -1027,13 +1030,15 @@ public struct AIReviewSheetView: View {
                 Button {
                     saveConfiguration()
                 } label: {
+                    let active = config.preferredMode == .apiDirect
                     Text("保存 API 配置")
                         .font(.system(size: 12, weight: .semibold))
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 8)
-                        .foregroundColor(palette.activeFg)
-                        .background(palette.activeBg)
+                        .foregroundColor(active ? palette.activeFg : palette.textPrimary)
+                        .background(active ? palette.activeBg : palette.muted)
                         .cornerRadius(AppTheme.innerRadius)
+                        .overlay(RoundedRectangle(cornerRadius: AppTheme.innerRadius).stroke(active ? Color.clear : palette.border, lineWidth: 1))
                 }
                 .buttonStyle(.plain)
 
@@ -1522,6 +1527,23 @@ public struct AIReviewSheetView: View {
         let m = total / 60
         let s = total % 60
         return String(format: "%02d:%02d", m, s)
+    }
+
+    private static func cleanMemoryPreview(_ raw: String) -> String {
+        let filtered = raw
+            .components(separatedBy: .newlines)
+            .filter { line in
+                let trimmed = line.trimmingCharacters(in: .whitespaces)
+                return trimmed != "<!-- USER_MEMORY_START -->" && trimmed != "<!-- USER_MEMORY_END -->"
+            }
+            .map { line -> String in
+                var s = line
+                if s.hasPrefix("### ") { s = String(s.dropFirst(4)) }
+                else if s.hasPrefix("## ") { s = "【" + String(s.dropFirst(3)) + "】" }
+                else if s.hasPrefix("# ") { s = String(s.dropFirst(2)) }
+                return s.replacingOccurrences(of: "**", with: "").replacingOccurrences(of: "`", with: "")
+            }
+        return filtered.joined(separator: "\n")
     }
 
     private func formatTimestamp(_ ms: Int64) -> String {
