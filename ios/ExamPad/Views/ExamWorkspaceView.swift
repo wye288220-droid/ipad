@@ -514,6 +514,7 @@ public struct ExamWorkspaceView: View {
                 showAIReviewOverlay: showAIReviewOverlay,
                 focusCanvasRect: focusCanvasRect,
                 focusTrigger: focusTrigger,
+                targetStageWidth: stageSize.width,
                 onSelectFloatRect: { canvasRect in
                     let newCard = PinnedFloatCard(
                         canvasRect: canvasRect,
@@ -1572,7 +1573,9 @@ public struct ExamWorkspaceView: View {
             ))
         }
         if memoryStore.threadsForPaper(paperHash: loaded.paperHash).isEmpty {
-            let demoRect = CGRect(x: 600, y: 492, width: 794, height: 175)
+            let s0 = loaded.slices.first
+            let baseTop = (s0?.canvasCGRect.minY ?? 40.0) - (s0?.trimTop ?? 14.0)
+            let demoRect = CGRect(x: 616, y: baseTop + 487, width: 762, height: 200)
             let t = memoryStore.createOrFocusThread(
                 paperHash: loaded.paperHash,
                 paperTitle: loaded.paperTitle,
@@ -1593,7 +1596,7 @@ public struct ExamWorkspaceView: View {
                 channelLabel: "CLI 网关",
                 modelLabel: "codex"
             )
-            let secondRect = CGRect(x: 600, y: 690, width: 794, height: 170)
+            let secondRect = CGRect(x: 616, y: baseTop + 686, width: 762, height: 198)
             _ = memoryStore.createOrFocusThread(
                 paperHash: loaded.paperHash,
                 paperTitle: loaded.paperTitle,
@@ -1605,6 +1608,34 @@ public struct ExamWorkspaceView: View {
                     channelLabel: "API 直连",
                     modelLabel: "gemini-2.5-flash"
                 )
+            )
+        }
+        if store.events.isEmpty {
+            // 演示画布演算笔迹：圈出 16.4%、手写算式与勾选 B 选项
+            _ = store.addStroke(
+                samples: [
+                    StrokeSample(ts: 1_000, x: 1125, y: 558),
+                    StrokeSample(ts: 1_060, x: 1185, y: 558),
+                    StrokeSample(ts: 1_120, x: 1210, y: 576),
+                    StrokeSample(ts: 1_180, x: 1140, y: 580)
+                ],
+                style: PenSlot.bold.defaultStyle(boldColorHex: "#1d4ed8")
+            )
+            _ = store.addStroke(
+                samples: [
+                    StrokeSample(ts: 2_000, x: 1140, y: 632),
+                    StrokeSample(ts: 2_050, x: 1180, y: 632),
+                    StrokeSample(ts: 2_100, x: 1235, y: 632)
+                ],
+                style: PenSlot.fine.defaultStyle()
+            )
+            _ = store.addStroke(
+                samples: [
+                    StrokeSample(ts: 3_000, x: 668, y: 636),
+                    StrokeSample(ts: 3_060, x: 676, y: 648),
+                    StrokeSample(ts: 3_120, x: 696, y: 626)
+                ],
+                style: PenSlot.bold.defaultStyle(boldColorHex: "#dc2626")
             )
         }
     }
