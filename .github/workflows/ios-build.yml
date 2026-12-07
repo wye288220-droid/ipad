@@ -74,8 +74,10 @@ jobs:
       - name: Validate sample events.jsonl schema contract
         id: schema
         run: |
-          python3 -m pip install --quiet jsonschema
-          python3 -B schemas/validate.py schemas/sample.events.jsonl 2>&1 | tee build/schema.log
+          set -o pipefail
+          python3 -m venv /tmp/schema-venv
+          /tmp/schema-venv/bin/python -m pip install --quiet jsonschema 2>&1 | tee build/schema.log
+          /tmp/schema-venv/bin/python -B schemas/validate.py schemas/sample.events.jsonl 2>&1 | tee -a build/schema.log
 
       - name: Build Release ExamPad.app (unsigned for Sideloadly / AltStore)
         id: release
