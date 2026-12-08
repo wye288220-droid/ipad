@@ -30,12 +30,12 @@ public struct AIHubHomeView: View {
 
     public var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 14) {
+            VStack(alignment: .leading, spacing: 10) {
                 headerRow
                 AIConfigEditorView(config: $config, palette: palette, sideBySideThreshold: 640)
 
                 ViewThatFits(in: .horizontal) {
-                    HStack(alignment: .top, spacing: 14) {
+                    HStack(alignment: .top, spacing: 12) {
                         appearanceAndPenCard
                             .frame(maxWidth: .infinity, alignment: .topLeading)
                         crossAIMemoryOverviewCard
@@ -43,13 +43,14 @@ public struct AIHubHomeView: View {
                     }
                     .frame(minWidth: 720)
 
-                    VStack(alignment: .leading, spacing: 14) {
+                    VStack(alignment: .leading, spacing: 10) {
                         appearanceAndPenCard
                         crossAIMemoryOverviewCard
                     }
                 }
             }
-            .padding(20)
+            .padding(.horizontal, 20)
+            .padding(.vertical, 12)
         }
         .background(palette.canvasBg.ignoresSafeArea())
         .onAppear {
@@ -83,12 +84,12 @@ public struct AIHubHomeView: View {
     }
 
     private var appearanceAndPenCard: some View {
-        VStack(alignment: .leading, spacing: 11) {
+        VStack(alignment: .leading, spacing: 8) {
             Text("护眼主题与全局书写偏好")
                 .font(.system(size: 13.5, weight: .semibold))
                 .foregroundColor(palette.textPrimary)
 
-            VStack(alignment: .leading, spacing: 5) {
+            VStack(alignment: .leading, spacing: 4) {
                 Text("护眼外观（全 App + PDF 纸面同步切换）")
                     .font(.system(size: 11.5, weight: .medium))
                     .foregroundColor(palette.textSecondary)
@@ -99,7 +100,7 @@ public struct AIHubHomeView: View {
                 }
             }
 
-            VStack(alignment: .leading, spacing: 5) {
+            VStack(alignment: .leading, spacing: 4) {
                 Text("工作区栏位缩放比例")
                     .font(.system(size: 11.5, weight: .medium))
                     .foregroundColor(palette.textSecondary)
@@ -128,14 +129,14 @@ public struct AIHubHomeView: View {
                     SeamlessMergeSettings.setEnabled(val)
                 }
         }
-        .padding(14)
+        .padding(11)
         .background(palette.surface)
         .cornerRadius(AppTheme.outerRadius)
         .overlay(RoundedRectangle(cornerRadius: AppTheme.outerRadius).stroke(palette.border, lineWidth: 1))
     }
 
     private var crossAIMemoryOverviewCard: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 8) {
             HStack {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("跨 AI 学习记忆与历史复盘")
@@ -183,7 +184,7 @@ public struct AIHubHomeView: View {
                 .font(.system(size: 12))
                 .foregroundColor(palette.textPrimary)
                 .scrollContentBackground(.hidden)
-                .frame(height: 66)
+                .frame(height: 52)
                 .padding(6)
                 .background(palette.muted)
                 .cornerRadius(AppTheme.innerRadius)
@@ -211,7 +212,7 @@ public struct AIHubHomeView: View {
                     .foregroundColor(palette.textPrimary)
             }
         }
-        .padding(14)
+        .padding(11)
         .background(palette.surface)
         .cornerRadius(AppTheme.outerRadius)
         .overlay(RoundedRectangle(cornerRadius: AppTheme.outerRadius).stroke(palette.border, lineWidth: 1))

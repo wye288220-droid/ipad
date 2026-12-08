@@ -29,7 +29,7 @@ public struct AIConfigEditorView: View {
     }
 
     public var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 9) {
             modeAndThresholdStrip
 
             ViewThatFits(in: .horizontal) {
@@ -74,7 +74,7 @@ public struct AIConfigEditorView: View {
                 pauseThresholdBlock
             }
         }
-        .padding(12)
+        .padding(10)
         .background(palette.surface)
         .cornerRadius(AppTheme.outerRadius)
         .overlay(RoundedRectangle(cornerRadius: AppTheme.outerRadius).stroke(palette.border, lineWidth: 1))
@@ -146,7 +146,7 @@ public struct AIConfigEditorView: View {
     }
 
     private var cliGatewaySettingsCard: some View {
-        VStack(alignment: .leading, spacing: 9) {
+        VStack(alignment: .leading, spacing: 7) {
             HStack {
                 Text("CLI 订阅网关直连")
                     .font(.system(size: 13, weight: .semibold))
@@ -193,7 +193,7 @@ public struct AIConfigEditorView: View {
                     .font(.system(size: 12.5))
                     .foregroundColor(palette.textPrimary)
                     .padding(.horizontal, 8)
-                    .padding(.vertical, 7)
+                    .padding(.vertical, 5)
                     .background(palette.muted)
                     .cornerRadius(AppTheme.innerRadius)
                     .overlay(RoundedRectangle(cornerRadius: AppTheme.innerRadius).stroke(palette.border, lineWidth: 1))
@@ -223,7 +223,7 @@ public struct AIConfigEditorView: View {
                     Text("保存网关配置")
                         .font(.system(size: 12, weight: .semibold))
                         .frame(maxWidth: .infinity)
-                        .padding(.vertical, 8)
+                        .padding(.vertical, 6)
                         .foregroundColor(active ? palette.activeFg : palette.textPrimary)
                         .background(active ? palette.activeBg : palette.muted)
                         .cornerRadius(AppTheme.innerRadius)
@@ -237,7 +237,7 @@ public struct AIConfigEditorView: View {
                     Text(isTestingGateway ? "检测中..." : "测试 /health")
                         .font(.system(size: 12, weight: .medium))
                         .frame(maxWidth: .infinity)
-                        .padding(.vertical, 8)
+                        .padding(.vertical, 6)
                         .foregroundColor(palette.textPrimary)
                         .background(palette.muted)
                         .cornerRadius(AppTheme.innerRadius)
@@ -247,7 +247,7 @@ public struct AIConfigEditorView: View {
                 .disabled(isTestingGateway)
             }
         }
-        .padding(12)
+        .padding(10)
         .background(palette.surface)
         .cornerRadius(AppTheme.outerRadius)
         .overlay(
@@ -275,7 +275,7 @@ public struct AIConfigEditorView: View {
     }
 
     private var apiDirectSettingsCard: some View {
-        VStack(alignment: .leading, spacing: 9) {
+        VStack(alignment: .leading, spacing: 7) {
             HStack {
                 Text("API 直连（独立运行）")
                     .font(.system(size: 13, weight: .semibold))
@@ -315,7 +315,7 @@ public struct AIConfigEditorView: View {
                     .font(.system(size: 12.5))
                     .foregroundColor(palette.textPrimary)
                     .padding(.horizontal, 8)
-                    .padding(.vertical, 7)
+                    .padding(.vertical, 5)
                     .background(palette.muted)
                     .cornerRadius(AppTheme.innerRadius)
                     .overlay(RoundedRectangle(cornerRadius: AppTheme.innerRadius).stroke(palette.border, lineWidth: 1))
@@ -342,7 +342,7 @@ public struct AIConfigEditorView: View {
                     Text("保存 API 配置")
                         .font(.system(size: 12, weight: .semibold))
                         .frame(maxWidth: .infinity)
-                        .padding(.vertical, 8)
+                        .padding(.vertical, 6)
                         .foregroundColor(active ? palette.activeFg : palette.textPrimary)
                         .background(active ? palette.activeBg : palette.muted)
                         .cornerRadius(AppTheme.innerRadius)
@@ -356,7 +356,7 @@ public struct AIConfigEditorView: View {
                     Text(isTestingConnection ? "测试中..." : "测试连接")
                         .font(.system(size: 12, weight: .medium))
                         .frame(maxWidth: .infinity)
-                        .padding(.vertical, 8)
+                        .padding(.vertical, 6)
                         .foregroundColor(palette.textPrimary)
                         .background(palette.muted)
                         .cornerRadius(AppTheme.innerRadius)
@@ -366,7 +366,7 @@ public struct AIConfigEditorView: View {
                 .disabled(isTestingConnection)
             }
         }
-        .padding(12)
+        .padding(10)
         .background(palette.surface)
         .cornerRadius(AppTheme.outerRadius)
         .overlay(
@@ -424,7 +424,7 @@ public struct AIConfigEditorView: View {
                 .font(.system(size: 12.5))
                 .foregroundColor(palette.textPrimary)
                 .padding(.horizontal, 8)
-                .padding(.vertical, 7)
+                .padding(.vertical, 5)
                 .background(palette.muted)
                 .cornerRadius(AppTheme.innerRadius)
                 .overlay(RoundedRectangle(cornerRadius: AppTheme.innerRadius).stroke(palette.border, lineWidth: 1))

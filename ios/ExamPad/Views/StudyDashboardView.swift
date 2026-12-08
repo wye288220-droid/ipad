@@ -30,12 +30,12 @@ public struct StudyDashboardView: View {
         )
 
         ScrollView {
-            VStack(alignment: .leading, spacing: 14) {
+            VStack(alignment: .leading, spacing: 10) {
                 headerRow(metrics: metrics)
                 kpiGrid(metrics: metrics)
 
                 ViewThatFits(in: .horizontal) {
-                    HStack(alignment: .top, spacing: 14) {
+                    HStack(alignment: .top, spacing: 12) {
                         heatmapCard(metrics: metrics)
                             .frame(maxWidth: .infinity)
                         moduleBreakdownCard(metrics: metrics)
@@ -43,7 +43,7 @@ public struct StudyDashboardView: View {
                     }
                     .frame(minWidth: 740)
 
-                    VStack(alignment: .leading, spacing: 14) {
+                    VStack(alignment: .leading, spacing: 10) {
                         heatmapCard(metrics: metrics)
                         moduleBreakdownCard(metrics: metrics)
                     }
@@ -51,7 +51,8 @@ public struct StudyDashboardView: View {
 
                 trendChartCard(metrics: metrics)
             }
-            .padding(20)
+            .padding(.horizontal, 20)
+            .padding(.vertical, 12)
         }
         .background(palette.canvasBg.ignoresSafeArea())
     }
@@ -96,12 +97,12 @@ public struct StudyDashboardView: View {
     }
 
     private func kpiCard(title: String, value: String, foot: String) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: 4) {
             Text(title)
                 .font(.system(size: 12, weight: .medium))
                 .foregroundColor(palette.textSecondary)
             Text(value)
-                .font(.system(size: 24, weight: .bold))
+                .font(.system(size: 22, weight: .bold))
                 .monospacedDigit()
                 .foregroundColor(palette.textPrimary)
             Text(foot)
@@ -110,7 +111,7 @@ public struct StudyDashboardView: View {
                 .lineLimit(1)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(14)
+        .padding(11)
         .background(palette.surface)
         .cornerRadius(AppTheme.outerRadius)
         .overlay(RoundedRectangle(cornerRadius: AppTheme.outerRadius).stroke(palette.border, lineWidth: 1))
@@ -122,7 +123,7 @@ public struct StudyDashboardView: View {
         let leadingPad = max(0, firstWeekday - 1)
         let weekdayHeaders = ["一", "二", "三", "四", "五", "六", "日"]
 
-        return VStack(alignment: .leading, spacing: 10) {
+        return VStack(alignment: .leading, spacing: 8) {
             HStack {
                 Text("近 28 天打卡与用时日历")
                     .font(.system(size: 14, weight: .semibold))
@@ -134,7 +135,7 @@ public struct StudyDashboardView: View {
                     .foregroundColor(palette.textSecondary)
             }
 
-            HStack(spacing: 6) {
+            HStack(spacing: 5) {
                 ForEach(weekdayHeaders, id: \.self) { wd in
                     Text(wd)
                         .font(.system(size: 11, weight: .medium))
@@ -143,10 +144,10 @@ public struct StudyDashboardView: View {
                 }
             }
 
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 7), spacing: 6) {
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 5), count: 7), spacing: 5) {
                 ForEach(0..<leadingPad, id: \.self) { _ in
                     Color.clear
-                        .frame(height: 32)
+                        .frame(height: 25)
                 }
                 ForEach(metrics.heatmapDays) { cell in
                     ZStack {
@@ -157,7 +158,7 @@ public struct StudyDashboardView: View {
                             .monospacedDigit()
                             .foregroundColor(heatmapTextColor(level: cell.intensityLevel))
                     }
-                    .frame(height: 32)
+                    .frame(height: 25)
                     .overlay(
                         RoundedRectangle(cornerRadius: 6)
                             .stroke(cell.isToday ? Color(hex: "#2563EB") : palette.border.opacity(0.6), lineWidth: cell.isToday ? 1.8 : 0.8)
@@ -173,7 +174,7 @@ public struct StudyDashboardView: View {
                 ForEach(0...4, id: \.self) { lvl in
                     RoundedRectangle(cornerRadius: 3)
                         .fill(heatmapFillColor(level: lvl))
-                        .frame(width: 14, height: 14)
+                        .frame(width: 13, height: 13)
                         .overlay(RoundedRectangle(cornerRadius: 3).stroke(palette.border.opacity(0.6), lineWidth: 0.6))
                 }
                 Text("多")
@@ -181,7 +182,7 @@ public struct StudyDashboardView: View {
                     .foregroundColor(palette.textSecondary)
             }
         }
-        .padding(14)
+        .padding(12)
         .background(palette.surface)
         .cornerRadius(AppTheme.outerRadius)
         .overlay(RoundedRectangle(cornerRadius: AppTheme.outerRadius).stroke(palette.border, lineWidth: 1))
@@ -213,9 +214,9 @@ public struct StudyDashboardView: View {
                 }
                 .frame(maxWidth: .infinity, minHeight: 160)
             } else {
-                VStack(alignment: .leading, spacing: 11) {
-                    ForEach(metrics.moduleBreakdowns.prefix(5)) { item in
-                        VStack(alignment: .leading, spacing: 5) {
+                VStack(alignment: .leading, spacing: 8) {
+                    ForEach(metrics.moduleBreakdowns.prefix(4)) { item in
+                        VStack(alignment: .leading, spacing: 4) {
                             HStack(spacing: 6) {
                                 Text(item.moduleTag)
                                     .font(.system(size: 12.5, weight: .semibold))
@@ -261,7 +262,7 @@ public struct StudyDashboardView: View {
                 }
             }
         }
-        .padding(14)
+        .padding(12)
         .frame(maxWidth: .infinity, alignment: .topLeading)
         .background(palette.surface)
         .cornerRadius(AppTheme.outerRadius)
@@ -273,7 +274,7 @@ public struct StudyDashboardView: View {
         let points = metrics.trendSeries[selectedTrend] ?? []
         let accentColor = palette.theme == .dark ? Color(hex: "#60A5FA") : Color(hex: "#2563EB")
 
-        return VStack(alignment: .leading, spacing: 12) {
+        return VStack(alignment: .leading, spacing: 8) {
             ViewThatFits(in: .horizontal) {
                 HStack {
                     Text("变化趋势曲线")
@@ -385,7 +386,7 @@ public struct StudyDashboardView: View {
                             )
                         }
                     }
-                    .frame(height: 176)
+                    .frame(height: 126)
 
                     // X 轴日期/题目标签
                     HStack(spacing: 4) {
@@ -403,7 +404,7 @@ public struct StudyDashboardView: View {
                 }
             }
         }
-        .padding(14)
+        .padding(12)
         .background(palette.surface)
         .cornerRadius(AppTheme.outerRadius)
         .overlay(RoundedRectangle(cornerRadius: AppTheme.outerRadius).stroke(palette.border, lineWidth: 1))
