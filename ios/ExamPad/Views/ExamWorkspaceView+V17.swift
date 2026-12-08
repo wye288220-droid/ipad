@@ -202,16 +202,33 @@ extension ExamWorkspaceView {
         Task { @MainActor in
             let client = QuestionBankClient()
             do {
-                let resp = try await client.fetchSimilarQuestions(
-                    module: module,
-                    questionType: questionType,
-                    keywords: [],
-                    excludeQids: excludeQids,
-                    count: 2,
-                    includeImages: true,
-                    config: cfg,
-                    useDemoFallbackOnUnavailable: true
-                )
+                let resp: SimilarQuestionsResponse
+                if ProcessInfo.processInfo.arguments.contains("-UITestV17SeedDemo") {
+                    let demo = QuestionBankClient.builtInDemoQuestions(
+                        module: module,
+                        questionType: questionType,
+                        excludeQids: excludeQids,
+                        count: 2
+                    )
+                    resp = SimilarQuestionsResponse(
+                        available: true,
+                        matchedCount: demo.count,
+                        questions: demo,
+                        setupHint: "UI 演练模式：已使用内置同题型合成样题",
+                        usedDemoFallback: true
+                    )
+                } else {
+                    resp = try await client.fetchSimilarQuestions(
+                        module: module,
+                        questionType: questionType,
+                        keywords: [],
+                        excludeQids: excludeQids,
+                        count: 2,
+                        includeImages: true,
+                        config: cfg,
+                        useDemoFallbackOnUnavailable: true
+                    )
+                }
                 let assembled = PracticePDFAssembler.assembleFromBankQuestions(
                     questions: resp.questions,
                     targetModule: module,
