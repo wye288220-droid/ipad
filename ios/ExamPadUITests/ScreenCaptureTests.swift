@@ -40,7 +40,11 @@ final class ScreenCaptureTests: XCTestCase {
         let backBtn = app.buttons["返回"].firstMatch
         XCTAssertTrue(backBtn.waitForExistence(timeout: 12), "深度链接跳转后做题页「‹ 返回」未出现")
         XCTAssertTrue(app.buttons["分屏"].firstMatch.waitForExistence(timeout: 8), "做题页右上角「分屏」按钮未出现")
-        Thread.sleep(forTimeInterval: 1.2)
+        XCTAssertTrue(
+            app.staticTexts["今日任务已就绪，可直接落笔开考"].firstMatch.waitForExistence(timeout: 6),
+            "深度链接跳转横幅「今日任务已就绪，可直接落笔开考」未出现"
+        )
+        Thread.sleep(forTimeInterval: 0.4)
         try captureAndSave(name: "04_v15_deeplink_today_launch.jpg")
 
         // 4. 在做题页打开原位语音 + 思路路径对照分析 AI 对话抽屉
