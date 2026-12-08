@@ -9,6 +9,7 @@ param(
     [string]$Token = $env:EXAMPAD_GATEWAY_TOKEN,
     [ValidateSet("auto", "codex", "gemini", "claude")]
     [string]$DefaultBackend = "auto",
+    [string]$DataDir = $env:EXAMPAD_HUB_DATA_DIR,
     [switch]$AllowNoAuth
 )
 
@@ -64,8 +65,10 @@ foreach ($name in @("codex", "gemini", "claude")) {
 }
 
 Write-Host "==================================================" -ForegroundColor Cyan
-Write-Host " ExamPad CLI 订阅直调网关 (Windows)" -ForegroundColor Cyan
+Write-Host " ExamPad Hub (CLI 订阅网关 + MCP 数据中心)" -ForegroundColor Cyan
 Write-Host " 局域网推荐地址 : http://$($primaryIP):$Port"
+Write-Host " MCP 地址       : http://$($primaryIP):$Port/mcp"
+Write-Host " OpenAPI Schema : http://$($primaryIP):$Port/openapi.json"
 if ($lanIPs.Count -gt 1) {
     Write-Host " 其余本机 IPv4  : $($lanIPs -join ', ')"
 }
@@ -74,6 +77,9 @@ Write-Host " 如 iPad 连不通，请放行 Windows 防火墙 TCP $Port 端口�
 Write-Host "==================================================" -ForegroundColor Cyan
 
 $pyArgs = @("-B", $serverScript, "--host", "0.0.0.0", "--port", "$Port", "--default-backend", $DefaultBackend)
+if ($DataDir -and $DataDir.Trim().Length -gt 0) {
+    $pyArgs += @("--data-dir", $DataDir.Trim())
+}
 if ($AllowNoAuth) {
     $pyArgs += "--allow-no-auth"
 } elseif ($Token -and $Token.Trim().Length -gt 0) {
