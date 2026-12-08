@@ -11,7 +11,7 @@ public enum QuestionGradeStatus: String, Codable, Equatable, Sendable {
     public var label: String {
         switch self {
         case .wrong: return "错题"
-        case .slowCorrect: return "卡壳对题"
+        case .slowCorrect: return "卡壳蒙对"
         case .unanswered: return "未作答"
         case .correct: return "稳对"
         }
@@ -241,10 +241,10 @@ public enum GradingEngine {
             let leftX = first.canvasCGRect.minX + 42
             let blockW = max(320, first.canvasCGRect.width - 84)
             if questionNumber == 1 {
-                return CGRect(x: leftX, y: s0Top + 475, width: blockW, height: 195)
+                return CGRect(x: leftX, y: s0Top + 484, width: blockW, height: 204)
             }
             if questionNumber == 2 {
-                return CGRect(x: leftX, y: s0Top + 675, width: blockW, height: 195)
+                return CGRect(x: leftX, y: s0Top + 684, width: blockW, height: 204)
             }
             if slices.count >= 2 {
                 let s1 = slices[1]
