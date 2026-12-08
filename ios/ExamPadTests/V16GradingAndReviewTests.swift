@@ -121,6 +121,16 @@ final class V16GradingAndReviewTests: XCTestCase {
 
         // 优先复盘队列顺序：wrong(耗时高在前) -> slowCorrect -> unanswered
         XCTAssertEqual(report.priorityReviewQueue.map(\.questionId), ["q003", "q001", "q002", "q004"])
+        XCTAssertEqual(QuestionGradeStatus.slowCorrect.label, "卡壳蒙对")
+
+        if let loaded = PDFStripRenderer.loadPaper(
+            pdfData: MockExamPDFGenerator.generateMockPaperData(),
+            title: "模拟行测样卷.pdf",
+            seamless: true
+        ) {
+            let q1Rect = GradingEngine.resolveQuestionCanvasRect(questionNumber: 1, strokeBox: nil, slices: loaded.slices)
+            XCTAssertGreaterThanOrEqual(q1Rect.height, 200)
+        }
     }
 
     @MainActor
@@ -191,7 +201,7 @@ final class V16GradingAndReviewTests: XCTestCase {
                 questionId: "q001",
                 questionLabel: "第 1 题",
                 moduleTag: "资料分析",
-                canvasRect: CodableRect(CGRect(x: 42, y: 475, width: 700, height: 195)),
+                canvasRect: CodableRect(CGRect(x: 42, y: 484, width: 700, height: 204)),
                 wrongOption: "A",
                 correctOption: "B",
                 errorReason: "基准年份箭头方向写反",
