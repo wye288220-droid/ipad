@@ -138,7 +138,8 @@ public enum UITestDemoSeeder {
         // 今日活跃场次（关联模拟行测样卷，含多采样点钢笔笔锋笔迹 + 判分作答样本）
         let activeSid = "s_demo_active_v14"
         if library.loadSessionSnapshot(sessionId: activeSid) == nil {
-            let startTs = dayMs(0, 9)
+            let nowMs = Int64((now.timeIntervalSince1970 * 1000.0).rounded())
+            let startTs = max(dayMs(0, 0), nowMs - 260_000)
             var simOffsetMs: Int64 = 15_000
             let tempStore = SessionStore(
                 sessionId: activeSid,
