@@ -1,6 +1,17 @@
 import SwiftUI
 import UniformTypeIdentifiers
 
+private struct RedoLaunchSession: Identifiable {
+    let id = UUID()
+    let items: [SpacedReviewItem]
+}
+
+private struct MistakeBookPreviewPayload: Identifiable {
+    let id = UUID()
+    let pdfData: Data
+    let itemCount: Int
+}
+
 /// 主界面 1 · 试卷库：导入 PDF、1/3/7 天错题空白二刷横幅、一键导出错题本 PDF、答案状态与历史场次管理
 public struct PapersHomeView: View {
     @ObservedObject public var library: PaperLibrary
@@ -21,9 +32,8 @@ public struct PapersHomeView: View {
     @State private var feedbackBanner: String?
 
     @State private var selectedPaperForAnswerKey: PaperRecord?
-    @State private var showRedoWorkbench: Bool = false
-    @State private var redoSessionItems: [SpacedReviewItem] = []
-    @State private var mistakeBookPDFData: Data?
+    @State private var redoLaunchSession: RedoLaunchSession?
+    @State private var mistakeBookPayload: MistakeBookPreviewPayload?
 
     public init(
         library: PaperLibrary,
@@ -135,25 +145,22 @@ public struct PapersHomeView: View {
                 palette: palette
             )
         }
-        .fullScreenCover(isPresented: $showRedoWorkbench) {
+        .fullScreenCover(item: $redoLaunchSession) { session in
             MistakeRedoView(
                 library: library,
                 themeSettings: themeSettings,
                 spacedReviewStore: spacedReviewStore,
-                initialItems: redoSessionItems
+                initialItems: session.items
             )
         }
-        .sheet(isPresented: .constant(mistakeBookPDFData != nil), onDismiss: { mistakeBookPDFData = nil }) {
-            if let data = mistakeBookPDFData {
-                let items = spacedReviewStore.dueItems().isEmpty ? spacedReviewStore.activeItems : spacedReviewStore.dueItems()
-                MistakeBookPreviewSheet(
-                    pdfData: data,
-                    itemCount: items.count,
-                    library: library,
-                    palette: palette
-                ) { importedTitle in
-                    feedbackBanner = "已将错题本导入本地试卷库：\(importedTitle)"
-                }
+        .sheet(item: $mistakeBookPayload) { payload in
+            MistakeBookPreviewSheet(
+                pdfData: payload.pdfData,
+                itemCount: payload.itemCount,
+                library: library,
+                palette: palette
+            ) { importedTitle in
+                feedbackBanner = "已将错题本导入本地试卷库：\(importedTitle)"
             }
         }
     }
@@ -195,8 +202,7 @@ public struct PapersHomeView: View {
                         feedbackBanner = "当前暂无待二刷错题，先打开试卷交卷判分后即可加入计划。"
                         return
                     }
-                    redoSessionItems = items
-                    showRedoWorkbench = true
+                    redoLaunchSession = RedoLaunchSession(items: items)
                 } label: {
                     HStack(spacing: 5) {
                         Image(systemName: "pencil.tip.crop.circle")
@@ -216,9 +222,13 @@ public struct PapersHomeView: View {
 
                 Button {
                     let exportItems = due.isEmpty ? active : due
-                    mistakeBookPDFData = MistakeBookPDFExporter.exportPDFData(
+                    let pdfData = MistakeBookPDFExporter.exportPDFData(
                         items: exportItems,
                         library: library
+                    )
+                    mistakeBookPayload = MistakeBookPreviewPayload(
+                        pdfData: pdfData,
+                        itemCount: exportItems.count
                     )
                 } label: {
                     HStack(spacing: 5) {
