@@ -337,7 +337,7 @@ public struct StudyDashboardMetrics: Equatable, Sendable {
         return cal
     }()
 
-    private static func makeDateFormatter(format: String, calendar: Calendar) -> DateFormatter {
+    public static func makeDateFormatter(format: String, calendar: Calendar) -> DateFormatter {
         let fmt = DateFormatter()
         fmt.calendar = calendar
         fmt.locale = Locale(identifier: "en_US_POSIX")
