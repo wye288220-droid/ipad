@@ -195,26 +195,26 @@ public enum UITestDemoSeeder {
             ]
             _ = tempStore.addStroke(samples: blueStroke, style: PenSlot.bold.defaultStyle(boldColorHex: "#1d4ed8"))
             simOffsetMs += 42_000
-            _ = tempStore.selectAnswer(.a) // 第 1 题错选 A（正解 B）
+            _ = tempStore.selectAnswer(.A) // 第 1 题错选 A（正解 B）
 
             // 第 2 题：耗时 96s + 2 次擦除后选对 B -> 触发卡壳蒙对标黄
             _ = tempStore.switchToQuestion("q002", isRollback: false)
             _ = tempStore.addStroke(samples: [StrokeSample(ts: startTs + simOffsetMs, x: 700, y: 740), StrokeSample(ts: startTs + simOffsetMs + 50, x: 740, y: 740)], style: PenSlot.fine.defaultStyle())
-            _ = tempStore.eraseAtRect(CGRect(x: 680, y: 720, width: 80, height: 40))
+            _ = tempStore.eraseAtRect([680, 720, 80, 40])
             _ = tempStore.addStroke(samples: [StrokeSample(ts: startTs + simOffsetMs + 100, x: 700, y: 750), StrokeSample(ts: startTs + simOffsetMs + 150, x: 740, y: 750)], style: PenSlot.fine.defaultStyle())
-            _ = tempStore.eraseAtRect(CGRect(x: 680, y: 730, width: 80, height: 40))
+            _ = tempStore.eraseAtRect([680, 730, 80, 40])
             simOffsetMs += 96_000
-            _ = tempStore.selectAnswer(.b)
+            _ = tempStore.selectAnswer(.B)
 
             // 第 3 题：错选 A（正解 C）；第 4 题留空未答；第 5 题稳对 C
             _ = tempStore.switchToQuestion("q003", isRollback: false)
             simOffsetMs += 48_000
-            _ = tempStore.selectAnswer(.a)
+            _ = tempStore.selectAnswer(.A)
             _ = tempStore.switchToQuestion("q004", isRollback: false)
             simOffsetMs += 20_000
             _ = tempStore.switchToQuestion("q005", isRollback: false)
             simOffsetMs += 32_000
-            _ = tempStore.selectAnswer(.c)
+            _ = tempStore.selectAnswer(.C)
             _ = tempStore.switchToQuestion("q001", isRollback: false)
 
             try? library.saveSessionSnapshot(tempStore.makeSnapshot())
@@ -357,11 +357,11 @@ public enum UITestDemoSeeder {
         if let answerKeyStore, answerKeyStore.record(for: loadedMock.paperHash) == nil {
             let parsed = AnswerKeyParser.extractFromPDF(document: loadedMock.document)
             let fallback: [String: AnswerOption] = [
-                "q001": .b,
-                "q002": .b,
-                "q003": .c,
-                "q004": .c,
-                "q005": .c
+                "q001": .B,
+                "q002": .B,
+                "q003": .C,
+                "q004": .C,
+                "q005": .C
             ]
             try? answerKeyStore.save(
                 paperHash: loadedMock.paperHash,
