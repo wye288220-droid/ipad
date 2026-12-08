@@ -10,17 +10,20 @@ public enum UITestDemoSeeder {
         library: PaperLibrary,
         memoryStore: LearningMemoryStore,
         themeSettings: ThemeSettings? = nil,
+        answerKeyStore: AnswerKeyStore? = nil,
+        spacedReviewStore: SpacedReviewStore? = nil,
         now: Date = Date()
     ) {
         let args = ProcessInfo.processInfo.arguments
+        let isV16 = args.contains("-UITestV16SeedDemo")
         let isV15 = args.contains("-UITestV15SeedDemo")
         let isV14 = args.contains("-UITestV14SeedDemo")
         let isV13 = args.contains("-UITestV13SeedDemo")
-        guard isV15 || isV14 || isV13 else { return }
+        guard isV16 || isV15 || isV14 || isV13 else { return }
         guard !hasSeededInProcess else { return }
         hasSeededInProcess = true
 
-        if isV14 || isV15 {
+        if isV14 || isV15 || isV16 {
             themeSettings?.theme = .light
             PencilOnlySettings.setEnabled(true)
         }
@@ -57,6 +60,15 @@ public enum UITestDemoSeeder {
             loadedMock: loadedMock,
             now: now
         )
+
+        if isV16 {
+            seedV16GradingAndSpacedReview(
+                loadedMock: loadedMock,
+                answerKeyStore: answerKeyStore,
+                spacedReviewStore: spacedReviewStore,
+                now: now
+            )
+        }
     }
 
     private static func seedSessionsAndWorkspaceStrokes(
@@ -123,10 +135,11 @@ public enum UITestDemoSeeder {
             try? library.saveSessionSnapshot(snap)
         }
 
-        // 今日活跃场次（关联模拟行测样卷，含多采样点钢笔笔锋笔迹 + 黑白主色 #111827 -> 黑夜下渲染为纯白 #F4F4F5）
+        // 今日活跃场次（关联模拟行测样卷，含多采样点钢笔笔锋笔迹 + 判分作答样本）
         let activeSid = "s_demo_active_v14"
         if library.loadSessionSnapshot(sessionId: activeSid) == nil {
             let startTs = dayMs(0, 9)
+            var simOffsetMs: Int64 = 15_000
             let tempStore = SessionStore(
                 sessionId: activeSid,
                 mode: .strictExam,
@@ -135,8 +148,8 @@ public enum UITestDemoSeeder {
                 paperTitle: primaryTitle,
                 layoutMap: layoutMap,
                 questionIds: ["q001", "q002", "q003", "q004", "q005"],
-                nowWallMsFn: { startTs + 15_000 },
-                nowMonoMsFn: { 10_000 }
+                nowWallMsFn: { startTs + simOffsetMs },
+                nowMonoMsFn: { 10_000 + simOffsetMs }
             )
             _ = tempStore.start()
 
@@ -181,6 +194,28 @@ public enum UITestDemoSeeder {
                 StrokeSample(ts: startTs + 4_610, x: 1312, y: 306, f: 0.30)
             ]
             _ = tempStore.addStroke(samples: blueStroke, style: PenSlot.bold.defaultStyle(boldColorHex: "#1d4ed8"))
+            simOffsetMs += 42_000
+            _ = tempStore.selectAnswer(.a) // 第 1 题错选 A（正解 B）
+
+            // 第 2 题：耗时 96s + 2 次擦除后选对 B -> 触发卡壳蒙对标黄
+            _ = tempStore.switchToQuestion("q002", isRollback: false)
+            _ = tempStore.addStroke(samples: [StrokeSample(ts: startTs + simOffsetMs, x: 700, y: 740), StrokeSample(ts: startTs + simOffsetMs + 50, x: 740, y: 740)], style: PenSlot.fine.defaultStyle())
+            _ = tempStore.eraseAtRect(CGRect(x: 680, y: 720, width: 80, height: 40))
+            _ = tempStore.addStroke(samples: [StrokeSample(ts: startTs + simOffsetMs + 100, x: 700, y: 750), StrokeSample(ts: startTs + simOffsetMs + 150, x: 740, y: 750)], style: PenSlot.fine.defaultStyle())
+            _ = tempStore.eraseAtRect(CGRect(x: 680, y: 730, width: 80, height: 40))
+            simOffsetMs += 96_000
+            _ = tempStore.selectAnswer(.b)
+
+            // 第 3 题：错选 A（正解 C）；第 4 题留空未答；第 5 题稳对 C
+            _ = tempStore.switchToQuestion("q003", isRollback: false)
+            simOffsetMs += 48_000
+            _ = tempStore.selectAnswer(.a)
+            _ = tempStore.switchToQuestion("q004", isRollback: false)
+            simOffsetMs += 20_000
+            _ = tempStore.switchToQuestion("q005", isRollback: false)
+            simOffsetMs += 32_000
+            _ = tempStore.selectAnswer(.c)
+            _ = tempStore.switchToQuestion("q001", isRollback: false)
 
             try? library.saveSessionSnapshot(tempStore.makeSnapshot())
         }
@@ -310,6 +345,94 @@ public enum UITestDemoSeeder {
                 channelLabel: "CLI 网关",
                 modelLabel: "codex"
             )
+        }
+    }
+
+    private static func seedV16GradingAndSpacedReview(
+        loadedMock: LoadedPDFPaper,
+        answerKeyStore: AnswerKeyStore?,
+        spacedReviewStore: SpacedReviewStore?,
+        now: Date
+    ) {
+        if let answerKeyStore, answerKeyStore.record(for: loadedMock.paperHash) == nil {
+            let parsed = AnswerKeyParser.extractFromPDF(document: loadedMock.document)
+            let fallback: [String: AnswerOption] = [
+                "q001": .b,
+                "q002": .b,
+                "q003": .c,
+                "q004": .c,
+                "q005": .c
+            ]
+            try? answerKeyStore.save(
+                paperHash: loadedMock.paperHash,
+                paperTitle: loadedMock.paperTitle,
+                answers: parsed.isEmpty ? fallback : parsed,
+                sourceHint: "PDF 尾页自动识别"
+            )
+        }
+
+        if let spacedReviewStore, spacedReviewStore.items.isEmpty {
+            let nowMs = Int64((now.timeIntervalSince1970 * 1000.0).rounded())
+            let dueMs = nowMs - 3_600_000
+            let r1 = GradingEngine.resolveQuestionCanvasRect(questionNumber: 1, strokeBox: nil, slices: loadedMock.slices)
+            let r2 = GradingEngine.resolveQuestionCanvasRect(questionNumber: 2, strokeBox: nil, slices: loadedMock.slices)
+            let r3 = GradingEngine.resolveQuestionCanvasRect(questionNumber: 3, strokeBox: nil, slices: loadedMock.slices)
+
+            let demoItems: [SpacedReviewItem] = [
+                SpacedReviewItem(
+                    id: "sr_demo_q001",
+                    paperHash: loadedMock.paperHash,
+                    paperTitle: loadedMock.paperTitle,
+                    questionId: "q001",
+                    questionLabel: "第 1 题（高技术比重差）",
+                    moduleTag: "资料分析",
+                    canvasRect: CodableRect(r1),
+                    wrongOption: "A",
+                    correctOption: "B",
+                    errorReason: "审题未标「2024 年比 2025 年」逆向基准，导致上升/下降选反。",
+                    stage: 0,
+                    dueAt: dueMs,
+                    reviewCount: 0,
+                    createdAt: nowMs - SpacedReviewStore.oneDayMs
+                ),
+                SpacedReviewItem(
+                    id: "sr_demo_q002",
+                    paperHash: loadedMock.paperHash,
+                    paperTitle: loadedMock.paperTitle,
+                    questionId: "q002",
+                    questionLabel: "第 2 题（基期增长估算）",
+                    moduleTag: "资料分析",
+                    canvasRect: CodableRect(r2),
+                    wrongOption: "B",
+                    correctOption: "B",
+                    errorReason: "原卷虽选对 B 但耗时 96s 且擦除 2 次：记住 16.84×(1+11.2%) 拆 10%+1.2% 速算。",
+                    stage: 1,
+                    dueAt: dueMs,
+                    lastReviewedAt: nowMs - 3 * SpacedReviewStore.oneDayMs,
+                    reviewCount: 1,
+                    createdAt: nowMs - 4 * SpacedReviewStore.oneDayMs
+                ),
+                SpacedReviewItem(
+                    id: "sr_demo_q003",
+                    paperHash: loadedMock.paperHash,
+                    paperTitle: loadedMock.paperTitle,
+                    questionId: "q003",
+                    questionLabel: "第 3 题（利润贡献增量）",
+                    moduleTag: "资料分析",
+                    canvasRect: CodableRect(r3),
+                    wrongOption: "A",
+                    correctOption: "C",
+                    errorReason: "漏加第三项电子通信 2.1 个百分点，导致 1.6+1.2 错选。",
+                    stage: 2,
+                    dueAt: dueMs,
+                    lastReviewedAt: nowMs - 7 * SpacedReviewStore.oneDayMs,
+                    reviewCount: 2,
+                    createdAt: nowMs - 11 * SpacedReviewStore.oneDayMs
+                )
+            ]
+            for item in demoItems {
+                _ = try? spacedReviewStore.upsertItem(item)
+            }
         }
     }
 }

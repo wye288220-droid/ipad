@@ -46,6 +46,8 @@ public struct StudySyncSnapshot: Codable, Equatable, Sendable {
     public let learnerMemoryMarkdown: String
     public let recentThreads: [SyncThreadItem]
     public let launchUrls: [String: String]
+    public let dueReviewCount: Int?
+    public let latestAccuracyPercent: Double?
 }
 
 public enum HubSyncSettings {
@@ -142,6 +144,8 @@ public final class HubSyncService: ObservableObject {
         threads: [QuestionChatThread],
         learnerMemoryMarkdown: String,
         latestQuestionId: String? = nil,
+        dueReviewCount: Int? = nil,
+        latestAccuracyPercent: Double? = nil,
         now: Date = Date()
     ) -> StudySyncSnapshot {
         let metrics = StudyDashboardMetrics.compute(
@@ -229,7 +233,9 @@ public final class HubSyncService: ObservableObject {
                 "today": DeepLinkRouter.buildURL(for: .todayTask).absoluteString,
                 "latestQuestion": openLatestURL,
                 "dashboard": DeepLinkRouter.buildURL(for: .dashboard).absoluteString
-            ]
+            ],
+            dueReviewCount: dueReviewCount,
+            latestAccuracyPercent: latestAccuracyPercent
         )
     }
 
@@ -262,6 +268,8 @@ public final class HubSyncService: ObservableObject {
         config: AIReviewConfig = AIReviewConfig.loadSaved(),
         bearerToken: String? = nil,
         latestQuestionId: String? = nil,
+        dueReviewCount: Int? = nil,
+        latestAccuracyPercent: Double? = nil,
         now: Date = Date()
     ) async -> Result<String, Error> {
         let token = bearerToken ?? keyStore.loadGatewayToken() ?? ""
@@ -272,6 +280,8 @@ public final class HubSyncService: ObservableObject {
             threads: memoryStore.threads,
             learnerMemoryMarkdown: memoryStore.learnerMemoryMarkdown,
             latestQuestionId: latestQuestionId,
+            dueReviewCount: dueReviewCount,
+            latestAccuracyPercent: latestAccuracyPercent,
             now: now
         )
 
@@ -308,7 +318,9 @@ public final class HubSyncService: ObservableObject {
     public func triggerAutoSyncIfEnabled(
         library: PaperLibrary,
         memoryStore: LearningMemoryStore,
-        latestQuestionId: String? = nil
+        latestQuestionId: String? = nil,
+        dueReviewCount: Int? = nil,
+        latestAccuracyPercent: Double? = nil
     ) {
         guard HubSyncSettings.isAutoSyncEnabled(defaults: defaults) else { return }
         let cfg = AIReviewConfig.loadSaved()
@@ -319,7 +331,9 @@ public final class HubSyncService: ObservableObject {
                 library: library,
                 memoryStore: memoryStore,
                 config: cfg,
-                latestQuestionId: latestQuestionId
+                latestQuestionId: latestQuestionId,
+                dueReviewCount: dueReviewCount,
+                latestAccuracyPercent: latestAccuracyPercent
             )
         }
     }

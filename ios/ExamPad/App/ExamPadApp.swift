@@ -8,6 +8,8 @@ struct ExamPadApp: App {
     @StateObject private var themeSettings = ThemeSettings()
     @StateObject private var memoryStore = LearningMemoryStore()
     @StateObject private var reportStore = AIReportStore()
+    @StateObject private var answerKeyStore = AnswerKeyStore()
+    @StateObject private var spacedReviewStore = SpacedReviewStore()
     @ObservedObject private var deepLinkState = DeepLinkState.shared
 
     init() {
@@ -24,7 +26,9 @@ struct ExamPadApp: App {
                 library: library,
                 themeSettings: themeSettings,
                 memoryStore: memoryStore,
-                reportStore: reportStore
+                reportStore: reportStore,
+                answerKeyStore: answerKeyStore,
+                spacedReviewStore: spacedReviewStore
             )
             .preferredColorScheme(themeSettings.theme == .dark ? .dark : .light)
             .onOpenURL { url in
@@ -39,7 +43,8 @@ struct ExamPadApp: App {
                     HubSyncService.shared.triggerAutoSyncIfEnabled(
                         library: library,
                         memoryStore: memoryStore,
-                        latestQuestionId: store.activeQuestionId
+                        latestQuestionId: store.activeQuestionId,
+                        dueReviewCount: spacedReviewStore.dueItems().count
                     )
                 }
             }

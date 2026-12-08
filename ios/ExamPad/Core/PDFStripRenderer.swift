@@ -458,7 +458,7 @@ public enum MockExamPDFGenerator {
                     ["电子及通信设备制造业", "16.84", "+11.2%", "6.12%"],
                     ["汽车制造业", "10.95", "+8.4%", "4.85%"],
                     ["电气机械及器材制造", "11.42", "+6.9%", "5.30%"],
-                    ["铁路船舶航空航天", "3.48", "+14.5%", "7.10%"]
+                    ["通用设备制造业", "5.18", "+3.2%", "4.10%"]
                 ],
                 font: monoFont,
                 darkColor: darkColor,
@@ -467,8 +467,8 @@ public enum MockExamPDFGenerator {
 
             drawQuestion(
                 num: "1",
-                text: "2025 年高技术制造业营业收入占规模以上工业营业收入的比重比上年同期：",
-                options: ["A. 上升 0.7 个百分点", "B. 下降 0.7 个百分点", "C. 上升 1.4 个百分点", "D. 基本持平"],
+                text: "2024 年全国规模以上工业企业高技术制造业营业收入占总营收的比重与 2025 年相比：",
+                options: ["A. 上升 0.7 个百分点", "B. 下降 0.7 个百分点", "C. 上升 1.4 个百分点", "D. 下降 1.4 个百分点"],
                 y: 495,
                 headingFont: headingFont,
                 bodyFont: bodyFont,
@@ -477,9 +477,9 @@ public enum MockExamPDFGenerator {
 
             drawQuestion(
                 num: "2",
-                text: "若保持 2025 年同比增速不变，预计 2026 年电子及通信设备制造业营业收入约为多少万亿元？",
-                options: ["A. 17.92", "B. 18.73", "C. 19.45", "D. 20.11"],
-                y: 705,
+                text: "若 2025 年电子及通信设备制造业继续保持当前同比增速，则 2026 年该行业营收最接近多少万亿元？",
+                options: ["A. 17.9", "B. 18.7", "C. 19.4", "D. 20.1"],
+                y: 690,
                 headingFont: headingFont,
                 bodyFont: bodyFont,
                 darkColor: darkColor
@@ -549,6 +549,7 @@ public enum MockExamPDFGenerator {
             borderPath.lineWidth = 1
             borderPath.stroke()
             drawText("演算网格区（可用细笔 1.8pt 竖式速算，荧光笔 14pt 标记错因）", rect: CGRect(x: 72, y: 146, width: 600, height: 28), font: UIFont.systemFont(ofSize: 12), color: mutedColor)
+            drawText("【参考答案（本样卷 1–5 题）】1-5 BBCCC", rect: CGRect(x: 72, y: 942, width: 620, height: 28), font: UIFont.systemFont(ofSize: 12.5, weight: .semibold), color: mutedColor)
             drawFooterPageNumber("— 第 3 / 3 页 —", mutedColor: mutedColor)
         }
     }

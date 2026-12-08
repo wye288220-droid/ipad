@@ -31,6 +31,8 @@ public struct MainTabShellView: View {
     @ObservedObject public var themeSettings: ThemeSettings
     @ObservedObject public var memoryStore: LearningMemoryStore
     @ObservedObject public var reportStore: AIReportStore
+    @ObservedObject public var answerKeyStore: AnswerKeyStore
+    @ObservedObject public var spacedReviewStore: SpacedReviewStore
     @ObservedObject private var deepLinkState = DeepLinkState.shared
 
     @State private var selectedTab: MainShellTab = .papers
@@ -44,13 +46,17 @@ public struct MainTabShellView: View {
         library: PaperLibrary,
         themeSettings: ThemeSettings,
         memoryStore: LearningMemoryStore,
-        reportStore: AIReportStore
+        reportStore: AIReportStore,
+        answerKeyStore: AnswerKeyStore? = nil,
+        spacedReviewStore: SpacedReviewStore? = nil
     ) {
         self.store = store
         self.library = library
         self.themeSettings = themeSettings
         self.memoryStore = memoryStore
         self.reportStore = reportStore
+        self.answerKeyStore = answerKeyStore ?? AnswerKeyStore()
+        self.spacedReviewStore = spacedReviewStore ?? SpacedReviewStore()
     }
 
     private var palette: ThemePalette {
@@ -66,6 +72,8 @@ public struct MainTabShellView: View {
                     themeSettings: themeSettings,
                     memoryStore: memoryStore,
                     reportStore: reportStore,
+                    answerKeyStore: answerKeyStore,
+                    spacedReviewStore: spacedReviewStore,
                     launchBanner: workspaceLaunchBanner,
                     initialQuestionId: workspaceInitialQuestionId,
                     openChatOnLaunch: workspaceOpenChatOnLaunch,
@@ -89,6 +97,8 @@ public struct MainTabShellView: View {
                             PapersHomeView(
                                 library: library,
                                 themeSettings: themeSettings,
+                                answerKeyStore: answerKeyStore,
+                                spacedReviewStore: spacedReviewStore,
                                 onOpenPaper: { record, forceNew in
                                     openPaperInWorkspace(record: record, forceNewSession: forceNew)
                                 },
@@ -120,7 +130,13 @@ public struct MainTabShellView: View {
             }
         }
         .onAppear {
-            UITestDemoSeeder.seedIfNeeded(library: library, memoryStore: memoryStore, themeSettings: themeSettings)
+            UITestDemoSeeder.seedIfNeeded(
+                library: library,
+                memoryStore: memoryStore,
+                themeSettings: themeSettings,
+                answerKeyStore: answerKeyStore,
+                spacedReviewStore: spacedReviewStore
+            )
             consumePendingDeepLinkIfNeeded()
         }
         .onChange(of: deepLinkState.pendingRoute) { _, _ in
