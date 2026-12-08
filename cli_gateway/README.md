@@ -17,12 +17,22 @@
    ```powershell
    powershell -NoProfile -ExecutionPolicy Bypass -File .\cli_gateway\start_windows.ps1
    ```
-   若需固定口令（方便下次重启不改 iPad 配置）：
+   若需固定口令（方便下次重启不改 iPad 配置）并显式指定本地真题库目录（`start_windows.ps1` 若检测到 `D:\xingcezhenti` 存在会自动挂载）：
    ```powershell
    $env:EXAMPAD_GATEWAY_TOKEN = "your-strong-random-token"
-   powershell -NoProfile -ExecutionPolicy Bypass -File .\cli_gateway\start_windows.ps1
+   powershell -NoProfile -ExecutionPolicy Bypass -File .\cli_gateway\start_windows.ps1 -QuestionBankDir D:\xingcezhenti
    ```
-   启动后会打印本机局域网地址（例如 `http://192.168.0.2:8788`）、探测到的 CLI 以及一次性的随机访问口令。
+   启动后会打印本机局域网地址（例如 `http://192.168.0.2:8788`）、探测到的 CLI、真题库加载题数以及一次性的随机访问口令。
+
+### 可选：接入本地 `ERRRC/xingcezhenti` 行测真题库（支持同题型复测与完整材料图文）
+> **版权合规提示**：本仓库绝不内置或分发任何第三方真题库内容。`ERRRC/xingcezhenti` 仅供用户**自行在本地下载用于个人学习刷题**，请遵守原仓库开源协议，切勿用于商业或公开二次分发。
+
+1. 将真题库克隆或解压至 **D 盘个人目录**（请勿放 C 盘）：
+   ```powershell
+   git clone https://github.com/ERRRC/xingcezhenti D:\xingcezhenti
+   ```
+2. Windows 下运行 `start_windows.ps1` 时，若 `D:\xingcezhenti` 存在将自动挂载并打印加载题数；也可传入 `-QuestionBankDir <路径>` 或设置环境变量 `EXAMPAD_QUESTION_BANK_DIR`。
+3. 首次启动会自动解析 `01-政治理论` ~ `06-资料分析` 并生成本地索引缓存 `cli_gateway/hub_data/question_bank_index.json`（带目录 mtime 校验，后续秒开）。
 
 2. **放行 Windows 防火墙（若 iPad 提示超时）**：
    以管理员 PowerShell 运行一次即可（限专有/局域网）：
@@ -100,25 +110,28 @@ iPad 安装官方 **Tailscale App** 并开启 VPN，在 **ExamPad → 接口设�
 | --- | --- | --- | --- |
 | `/health` | `GET` | Bearer Token | 探测可用 CLI 与网关状态 |
 | `/v1/chat/completions` | `POST` | Bearer Token | OpenAI 多轮 + 多模态直调转发给 `codex`/`gemini`/`claude` |
-| `/api/v1/sync` | `POST` | Bearer Token | 接收 iPad `StudySyncSnapshot` 并原子持久化至 `hub_data/snapshot.json`（上限 10MB，自动脱敏） |
+| `/api/v1/sync` | `POST` | Bearer Token | 接收 iPad `StudySyncSnapshot`（含 `typeMastery` 题型掌握与 `voiceDiscussions` 语音交流记录）并原子持久化至 `hub_data/snapshot.json`（上限 10MB，自动脱敏） |
 | `/api/v1/today` | `GET` | Bearer Token | 今日打卡状态、待完成任务与 `exampad://` 跳转链接 |
 | `/api/v1/dashboard?days=28` | `GET` | Bearer Token | 连击天数、热力日历、模块分布与趋势曲线 |
-| `/api/v1/memory?module=...` | `GET` | Bearer Token | 跨 AI 长期记忆 `learnerMemoryMarkdown` 与按模块过滤错因台账 |
+| `/api/v1/memory?module=...` | `GET` | Bearer Token | 跨 AI 长期记忆 `learnerMemoryMarkdown`、错因台账、`typeMastery` 题型掌握列表与语音讨论摘要 |
 | `/api/v1/sessions` 与 `/api/v1/sessions/<id>` | `GET` | Bearer Token | 最近练习场次列表、单场明细及关联单题讨论 |
 | `/api/v1/launch-link` | `GET` | Bearer Token | 构造规范 `exampad://continue\|today\|open\|dashboard\|models` 链接 |
+| `/api/v1/question-bank/stats` | `GET` | Bearer Token | 本地 `xingcezhenti` 真题库挂载状态、总题数及模块/高频题型分布 |
+| `/api/v1/question-bank/similar` | `POST` | Bearer Token | 按 `module` / `question_type` / `keywords` 召回相似真题（资料分析附完整材料文字与 Base64 配图） |
 | `/openapi.json` | `GET` | 公开可读（零密钥） | 标准 OpenAPI 3.1.0 Schema（自动填充当前请求 `Host`） |
-| `/mcp` | `POST` | Bearer Token | Streamable HTTP MCP 端点（JSON-RPC 2.0：`initialize`、`ping`、`tools/list`、`tools/call`、`resources/list`、`resources/read`） |
+| `/mcp` | `POST` | Bearer Token | Streamable HTTP MCP 端点（含 6 个工具含 `find_similar_questions` 与 2 个资源） |
 
 本地 `stdio` MCP 入口（与 `/mcp` 复用同一套工具/资源实现）：
 
 ```bash
-python -B cli_gateway/mcp_stdio.py --data-dir cli_gateway/hub_data
+python -B cli_gateway/mcp_stdio.py --data-dir cli_gateway/hub_data --question-bank-dir D:\xingcezhenti
 ```
 
 可用环境变量：
 - `EXAMPAD_GATEWAY_PORT`：默认端口（`8788`）
 - `EXAMPAD_GATEWAY_TOKEN`：固定 Bearer 访问口令
 - `EXAMPAD_HUB_DATA_DIR`：学习快照持久化目录（默认 `cli_gateway/hub_data`）
+- `EXAMPAD_QUESTION_BANK_DIR`：本地 `ERRRC/xingcezhenti` 真题库目录（例如 `D:\xingcezhenti`）
 - `EXAMPAD_CODEX_BIN` / `EXAMPAD_GEMINI_BIN` / `EXAMPAD_CLAUDE_BIN`：覆盖对应 CLI 路径
 
 ---
