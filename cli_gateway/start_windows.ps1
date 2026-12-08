@@ -10,6 +10,7 @@ param(
     [ValidateSet("auto", "codex", "gemini", "claude")]
     [string]$DefaultBackend = "auto",
     [string]$DataDir = $env:EXAMPAD_HUB_DATA_DIR,
+    [string]$QuestionBankDir = $env:EXAMPAD_QUESTION_BANK_DIR,
     [switch]$AllowNoAuth
 )
 
@@ -64,6 +65,12 @@ foreach ($name in @("codex", "gemini", "claude")) {
     }
 }
 
+if (-not $QuestionBankDir -or $QuestionBankDir.Trim().Length -eq 0) {
+    if (Test-Path "D:\xingcezhenti") {
+        $QuestionBankDir = "D:\xingcezhenti"
+    }
+}
+
 Write-Host "==================================================" -ForegroundColor Cyan
 Write-Host " ExamPad Hub (CLI 订阅网关 + MCP 数据中心)" -ForegroundColor Cyan
 Write-Host " 局域网推荐地址 : http://$($primaryIP):$Port"
@@ -73,12 +80,20 @@ if ($lanIPs.Count -gt 1) {
     Write-Host " 其余本机 IPv4  : $($lanIPs -join ', ')"
 }
 Write-Host " 已探测官方 CLI : $(if ($detectedCLIs.Count -gt 0) { $detectedCLIs -join '; ' } else { '暂未检测到（可配置 EXAMPAD_*_BIN）' })"
+if ($QuestionBankDir -and $QuestionBankDir.Trim().Length -gt 0 -and (Test-Path $QuestionBankDir.Trim())) {
+    Write-Host " 本地行测真题库 : $($QuestionBankDir.Trim())（已自动挂载）" -ForegroundColor Green
+} else {
+    Write-Host " 本地行测真题库 : 未挂载（可 git clone ERRRC/xingcezhenti 到 D:\xingcezhenti）" -ForegroundColor Yellow
+}
 Write-Host " 如 iPad 连不通，请放行 Windows 防火墙 TCP $Port 端口。" -ForegroundColor Yellow
 Write-Host "==================================================" -ForegroundColor Cyan
 
 $pyArgs = @("-B", $serverScript, "--host", "0.0.0.0", "--port", "$Port", "--default-backend", $DefaultBackend)
 if ($DataDir -and $DataDir.Trim().Length -gt 0) {
     $pyArgs += @("--data-dir", $DataDir.Trim())
+}
+if ($QuestionBankDir -and $QuestionBankDir.Trim().Length -gt 0) {
+    $pyArgs += @("--question-bank-dir", $QuestionBankDir.Trim())
 }
 if ($AllowNoAuth) {
     $pyArgs += "--allow-no-auth"

@@ -17,6 +17,7 @@ if str(GATEWAY_DIR) not in sys.path:
     sys.path.insert(0, str(GATEWAY_DIR))
 
 from hub_core import ExamPadMCPHandler, HubDataStore, default_hub_data_dir  # noqa: E402
+from question_bank import XingceQuestionBank  # noqa: E402
 
 
 def serve_stdio(
@@ -70,14 +71,21 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         default="",
         help="Hub snapshot persistence directory (or EXAMPAD_HUB_DATA_DIR)",
     )
+    parser.add_argument(
+        "--question-bank-dir",
+        default="",
+        help="Local ERRRC/xingcezhenti directory (or EXAMPAD_QUESTION_BANK_DIR)",
+    )
     return parser.parse_args(argv)
 
 
 def main(argv: Sequence[str] | None = None) -> int:
     args = parse_args(argv=argv)
     data_dir = args.data_dir.strip() or os.environ.get("EXAMPAD_HUB_DATA_DIR", "").strip() or default_hub_data_dir()
+    qb_dir = args.question_bank_dir.strip() or os.environ.get("EXAMPAD_QUESTION_BANK_DIR", "").strip()
     store = HubDataStore(data_dir=data_dir)
-    handler = ExamPadMCPHandler(store=store)
+    qb = XingceQuestionBank(root_dir=qb_dir or None, cache_path=store.data_dir / "question_bank_index.json")
+    handler = ExamPadMCPHandler(store=store, question_bank=qb)
     return serve_stdio(handler)
 
 

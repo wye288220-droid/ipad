@@ -45,8 +45,10 @@
 ```
 
 可用 MCP 工具与资源：
-- 工具：`get_today_task`、`get_study_dashboard`、`get_mistakes_and_memory`、`get_session_detail`、`build_launch_link`
+- 工具（共 6 个）：`get_today_task`、`get_study_dashboard`、`get_mistakes_and_memory`、`get_session_detail`、`build_launch_link`、`find_similar_questions`（按细粒度题型从本地 `ERRRC/xingcezhenti` 检索相似真题，资料分析附完整材料文字与 Base64 图表）
 - 资源：`exampad://memory/learner.md`、`exampad://dashboard/latest.json`
+
+> **本地真题库挂载提示（个人学习使用）**：将 `https://github.com/ERRRC/xingcezhenti` 下载至本地如 `D:\xingcezhenti` 后，启动 `start_windows.ps1`（自动识别 `D:\xingcezhenti`）或通过 `--question-bank-dir` / `EXAMPAD_QUESTION_BANK_DIR` 传入，`find_similar_questions` 即可直接工作。请遵守原库协议，仅限个人学习使用。
 
 ---
 
@@ -89,9 +91,11 @@
 3. **核心接口一览**：
    - `GET /api/v1/today`：查今日打卡与待刷任务，返回 `launchUrls`
    - `GET /api/v1/dashboard?days=28`：查连击天数、热力日历、模块分布与趋势曲线
-   - `GET /api/v1/memory?module=资料分析`：按模块过滤错因台账并读取 `learnerMemoryMarkdown`
+   - `GET /api/v1/memory?module=资料分析`：按模块过滤错因台账并读取 `learnerMemoryMarkdown`、`typeMastery` 题型掌握进度与 `voiceDiscussions`
    - `GET /api/v1/sessions` 与 `GET /api/v1/sessions/{session_id}`：查练习场次明细与单题讨论
    - `GET /api/v1/launch-link?action=today`（或 `action=open&paper=...&question=q001&chat=1`）：返回 `exampad://...` 链接与 Markdown 点击文案
+   - `GET /api/v1/question-bank/stats`：查询本地真题库挂载状态、题量与高频题型分布
+   - `POST /api/v1/question-bank/similar`：按 `module`、`question_type`、`keywords`、`exclude_qids` 检索同题型真题（含完整材料图文与答案解析）
 
 **即用效果示例**：
 - 在助手里说 **“我今天资料分析哪里最慢？我要继续做题”** → 助手调用 `/api/v1/memory?module=资料分析` + `/api/v1/launch-link?action=continue` → 返回耗时分析与 `[点击打开 ExamPad：继续上次做题进度](exampad://continue)`，iPad 上轻点即拉起做题画布。
