@@ -626,13 +626,13 @@ public struct ExamWorkspaceView: View {
                 HStack {
                     Spacer()
                     Text(statusText)
-                        .font(.system(size: 11, weight: .medium))
+                        .font(.system(size: 12, weight: .semibold))
                         .foregroundColor(palette.activeFg)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 4)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 6)
                         .background(palette.activeBg)
                         .cornerRadius(AppTheme.innerRadius)
-                        .shadow(color: Color.black.opacity(0.12), radius: 4, x: 0, y: 2)
+                        .shadow(color: Color.black.opacity(0.14), radius: 5, x: 0, y: 2)
                     Spacer()
                 }
                 .padding(.top, 10)
@@ -1221,7 +1221,7 @@ public struct ExamWorkspaceView: View {
             }
         }
         if let banner, !banner.isEmpty {
-            flashStatus(banner)
+            flashStatus(banner, durationSeconds: 6.5)
         }
         onConsumeLaunchOptions?()
     }
@@ -1459,14 +1459,15 @@ public struct ExamWorkspaceView: View {
         }
     }
 
-    private func flashStatus(_ text: String) {
+    private func flashStatus(_ text: String, durationSeconds: Double = 2.2) {
         statusText = text
         withAnimation(.easeInOut(duration: 0.2)) {
             showStatusPill = true
         }
         statusHideTask?.cancel()
         statusHideTask = Task {
-            try? await Task.sleep(nanoseconds: 2_200_000_000)
+            let sleepNs = UInt64(max(0.5, durationSeconds) * 1_000_000_000)
+            try? await Task.sleep(nanoseconds: sleepNs)
             guard !Task.isCancelled else { return }
             await MainActor.run {
                 withAnimation(.easeInOut(duration: 0.28)) {
