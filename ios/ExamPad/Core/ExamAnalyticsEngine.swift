@@ -556,4 +556,60 @@ public enum ExamAnalyticsEngine {
         lines.append("3. **提速建议**：针对本题/本卷给出可落地的考场提速技巧（例如截位直除精度、百化分/放缩口算替代、草稿分区规范与止损跳题阈值）。")
         return lines.joined(separator: "\n")
     }
+
+    /// 构造「口述 / 文字解题思路路径 vs 实际蓝→红笔迹时间线」对照诊断 Prompt
+    public static func buildThinkingPathPrompt(
+        userPath: String,
+        digest: String,
+        questionLabel: String,
+        memoryContext: String,
+        summary: ExamAnalyticsSummary? = nil
+    ) -> String {
+        let cleanPath = userPath.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanDigest = digest.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanMemory = memoryContext.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        var lines: [String] = []
+        lines.append("请对我在《\(questionLabel)》上的**口述/文字解题思路路径**与**左侧题图及蓝→红时序手写笔迹**做精准对照诊断：")
+        lines.append("")
+        lines.append("### 一、我的自述解题思路路径")
+        lines.append(cleanPath.isEmpty ? "（未单独输入补充思路，请主要依据笔迹演变顺序与擦除热区反推我的实际解题链路。）" : cleanPath)
+
+        if !cleanDigest.isEmpty || summary != nil {
+            lines.append("")
+            lines.append("### 二、端侧时间线与笔迹信号")
+            if !cleanDigest.isEmpty {
+                lines.append("- 原位摘要：\(cleanDigest)")
+            }
+            if let s = summary {
+                lines.append("- 全局计数：有效笔迹 \(s.activeStrokeCount) 笔 · 擦除 \(s.erasedStrokeCount) 笔 · 撤销 \(s.undoCount) 次 · 长停笔 \(s.longPauses.count) 次 · 擦除热区 \(s.eraseHotspots.count) 处")
+                if !s.longPauses.isEmpty {
+                    let pauseDesc = s.longPauses.prefix(5).map { p in
+                        let sec = String(format: "%.1fs", Double(p.durationMs) / 1000.0)
+                        return "\(p.questionId?.uppercased() ?? questionLabel) 停笔 \(sec)"
+                    }.joined(separator: "；")
+                    lines.append("- 长停笔明细：\(pauseDesc)")
+                }
+                if !s.eraseHotspots.isEmpty {
+                    let hsDesc = s.eraseHotspots.prefix(4).map { hs in
+                        "\(hs.questionId?.uppercased() ?? questionLabel) 区域擦×\(hs.count)"
+                    }.joined(separator: "；")
+                    lines.append("- 反复擦除热区：\(hsDesc)")
+                }
+            }
+        }
+
+        if !cleanMemory.isEmpty {
+            lines.append("")
+            lines.append("### 三、已加载的跨 AI 学习记忆")
+            lines.append(cleanMemory)
+        }
+
+        lines.append("")
+        lines.append("### 请严格按以下 3 点输出简明诊断结论")
+        lines.append("1. **思路与实际笔迹偏差对照**：对照「口述思路」与图中的蓝→紫→红先后笔迹及反复擦除点，指出哪一步想对却算错、哪里读题漏了条件、或哪里犹豫推翻了原本正确的方向。")
+        lines.append("2. **最短正确解题路径**：给出考场上步数最少、计算量最低的 2–3 步实战流程。")
+        lines.append("3. **一句话避坑规则**：提炼 1 条不超过 28 字、可直接记入跨 AI 长期记忆档案的防错口诀。")
+        return lines.joined(separator: "\n")
+    }
 }

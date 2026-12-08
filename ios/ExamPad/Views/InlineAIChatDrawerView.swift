@@ -13,12 +13,14 @@ public struct InlineAIChatDrawerView: View {
     public let toastText: String?
     public let onSelectThread: (QuestionChatThread) -> Void
     public let onSendMessage: (String) -> Void
+    public let onThinkingPathAnalysis: ((String) -> Void)?
     public let onSaveToMemory: () -> Void
     public let onSharePromptPack: () -> Void
     public let onPasteReply: (String) -> Void
     public let onOpenSettings: () -> Void
     public let onClose: () -> Void
 
+    @StateObject private var speechRecognizer = VoiceSpeechRecognizer()
     @State private var inputText: String = ""
     @State private var showPasteSheet: Bool = false
     @State private var pasteDraft: String = ""
@@ -40,6 +42,7 @@ public struct InlineAIChatDrawerView: View {
         toastText: String?,
         onSelectThread: @escaping (QuestionChatThread) -> Void,
         onSendMessage: @escaping (String) -> Void,
+        onThinkingPathAnalysis: ((String) -> Void)? = nil,
         onSaveToMemory: @escaping () -> Void,
         onSharePromptPack: @escaping () -> Void,
         onPasteReply: @escaping (String) -> Void,
@@ -56,6 +59,7 @@ public struct InlineAIChatDrawerView: View {
         self.toastText = toastText
         self.onSelectThread = onSelectThread
         self.onSendMessage = onSendMessage
+        self.onThinkingPathAnalysis = onThinkingPathAnalysis
         self.onSaveToMemory = onSaveToMemory
         self.onSharePromptPack = onSharePromptPack
         self.onPasteReply = onPasteReply
@@ -77,6 +81,16 @@ public struct InlineAIChatDrawerView: View {
 
             if let toastText, !toastText.isEmpty {
                 inlineBanner(toastText, isError: false)
+                    .padding(.horizontal, 12)
+                    .padding(.bottom, 6)
+            }
+            if case .unavailable(let speechErr) = speechRecognizer.state {
+                inlineBanner(speechErr, isError: true)
+                    .padding(.horizontal, 12)
+                    .padding(.bottom, 6)
+            }
+            if speechRecognizer.state.isListening {
+                voiceListeningBanner
                     .padding(.horizontal, 12)
                     .padding(.bottom, 6)
             }
@@ -332,26 +346,27 @@ public struct InlineAIChatDrawerView: View {
     private var quickPromptBar: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 6) {
-                ForEach(quickPrompts, id: \.self) { q in
-                    Button {
-                        if config.preferredMode == .subscriptionShare {
-                            inputText = q
-                            onSharePromptPack()
-                        } else {
-                            onSendMessage(q)
-                        }
-                    } label: {
-                        Text(q)
-                            .font(.system(size: 11.5, weight: .medium))
-                            .foregroundColor(palette.textPrimary)
-                            .padding(.horizontal, 9)
-                            .padding(.vertical, 5)
-                            .background(palette.muted)
-                            .cornerRadius(12)
-                            .overlay(RoundedRectangle(cornerRadius: 12).stroke(palette.border, lineWidth: 1))
+                Button {
+                    triggerThinkingPathAction()
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "mic.fill")
+                            .font(.system(size: 10, weight: .semibold))
+                        Text("思路路径对照分析")
                     }
-                    .buttonStyle(.plain)
-                    .disabled(isSending)
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundColor(palette.activeFg)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 5)
+                    .background(palette.theme == .dark ? Color(hex: "#3B82F6") : Color(hex: "#1D4ED8"))
+                    .cornerRadius(12)
+                }
+                .buttonStyle(.plain)
+                .disabled(isSending)
+                .accessibilityLabel("思路路径对照分析")
+
+                ForEach(quickPrompts, id: \.self) { q in
+                    quickPromptButton(for: q)
                 }
 
                 Button {
@@ -375,6 +390,73 @@ public struct InlineAIChatDrawerView: View {
             .padding(.vertical, 7)
         }
         .background(palette.surface)
+    }
+
+    private func quickPromptButton(for q: String) -> some View {
+        Button {
+            if config.preferredMode == .subscriptionShare {
+                inputText = q
+                onSharePromptPack()
+            } else {
+                onSendMessage(q)
+            }
+        } label: {
+            Text(q)
+                .font(.system(size: 11.5, weight: .medium))
+                .foregroundColor(palette.textPrimary)
+                .padding(.horizontal, 9)
+                .padding(.vertical, 5)
+                .background(palette.muted)
+                .cornerRadius(12)
+                .overlay(RoundedRectangle(cornerRadius: 12).stroke(palette.border, lineWidth: 1))
+        }
+        .buttonStyle(.plain)
+        .disabled(isSending)
+    }
+
+    private func triggerThinkingPathAction() {
+        speechRecognizer.stopListening()
+        let pathText = inputText.trimmingCharacters(in: .whitespacesAndNewlines)
+        inputText = ""
+        if config.preferredMode == .subscriptionShare {
+            if let onThinkingPathAnalysis {
+                onThinkingPathAnalysis(pathText)
+            }
+            onSharePromptPack()
+        } else if let onThinkingPathAnalysis {
+            onThinkingPathAnalysis(pathText)
+        } else {
+            let fallback = pathText.isEmpty
+                ? "请结合题干、我的蓝→红笔迹时序和反复擦除点，还原我的思路偏差、给出最短正确路径与一句话避坑规则。"
+                : pathText
+            onSendMessage(fallback)
+        }
+    }
+
+    private var voiceListeningBanner: some View {
+        Button {
+            speechRecognizer.stopListening()
+        } label: {
+            HStack(spacing: 8) {
+                Circle()
+                    .fill(Color(hex: "#EF4444"))
+                    .frame(width: 9, height: 9)
+                    .scaleEffect(1.0 + speechRecognizer.audioLevel * 0.45)
+                Text("正在听写思路…点此停止")
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundColor(palette.textPrimary)
+                Spacer()
+                Image(systemName: "waveform")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundColor(Color(hex: "#EF4444"))
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 7)
+            .background(Color(hex: "#EF4444").opacity(0.12))
+            .cornerRadius(AppTheme.innerRadius)
+            .overlay(RoundedRectangle(cornerRadius: AppTheme.innerRadius).stroke(Color(hex: "#EF4444").opacity(0.45), lineWidth: 1))
+        }
+        .buttonStyle(.plain)
     }
 
     // MARK: - 底部输入栏
@@ -416,17 +498,41 @@ public struct InlineAIChatDrawerView: View {
             }
 
             HStack(spacing: 8) {
-                TextField("继续针对这道题追问 AI...", text: $inputText, axis: .vertical)
+                Button {
+                    speechRecognizer.toggleListening(existingText: inputText) { updated in
+                        inputText = updated
+                    }
+                } label: {
+                    ZStack {
+                        RoundedRectangle(cornerRadius: AppTheme.innerRadius)
+                            .fill(speechRecognizer.state.isListening ? Color(hex: "#DC2626") : palette.muted)
+                            .overlay(
+                                RoundedRectangle(cornerRadius: AppTheme.innerRadius)
+                                    .stroke(speechRecognizer.state.isListening ? Color(hex: "#EF4444") : palette.border, lineWidth: 1)
+                            )
+                        Image(systemName: speechRecognizer.state.isListening ? "stop.fill" : "mic.fill")
+                            .font(.system(size: 16, weight: .semibold))
+                            .foregroundColor(speechRecognizer.state.isListening ? .white : palette.textPrimary)
+                    }
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .disabled(isSending)
+                .accessibilityLabel(speechRecognizer.state.isListening ? "停止语音听写" : "语音输入思路")
+
+                TextField("口述或输入你的解题思路路径...", text: $inputText, axis: .vertical)
                     .lineLimit(1...3)
                     .font(.system(size: 12.5))
                     .foregroundColor(palette.textPrimary)
                     .padding(.horizontal, 10)
-                    .padding(.vertical, 7)
+                    .padding(.vertical, 9)
                     .background(palette.muted)
                     .cornerRadius(AppTheme.innerRadius)
                     .overlay(RoundedRectangle(cornerRadius: AppTheme.innerRadius).stroke(palette.border, lineWidth: 1))
 
                 Button {
+                    speechRecognizer.stopListening()
                     let msg = inputText.trimmingCharacters(in: .whitespacesAndNewlines)
                     guard !msg.isEmpty else { return }
                     inputText = ""
@@ -437,15 +543,18 @@ public struct InlineAIChatDrawerView: View {
                     }
                 } label: {
                     Image(systemName: "arrow.up.circle.fill")
-                        .font(.system(size: 26))
+                        .font(.system(size: 28))
                         .foregroundColor(
                             inputText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || isSending
                             ? palette.textSecondary.opacity(0.45)
                             : palette.activeBg
                         )
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .disabled(inputText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || isSending)
+                .accessibilityLabel("发送追问")
             }
         }
         .padding(.horizontal, 12)
