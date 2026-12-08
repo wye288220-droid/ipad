@@ -39,6 +39,8 @@ public struct ExamWorkspaceView: View {
     @ObservedObject public var themeSettings: ThemeSettings
     @ObservedObject public var memoryStore: LearningMemoryStore
     @ObservedObject public var reportStore: AIReportStore
+    @ObservedObject public var answerKeyStore: AnswerKeyStore
+    @ObservedObject public var spacedReviewStore: SpacedReviewStore
     public var launchBanner: String? = nil
     public var initialQuestionId: String? = nil
     public var openChatOnLaunch: Bool = false
@@ -73,6 +75,7 @@ public struct ExamWorkspaceView: View {
     @State private var showLibrarySheet: Bool = false
     @State private var showAnswerCardSheet: Bool = false
     @State private var showAIReviewSheet: Bool = false
+    @State private var showGradingSheet: Bool = false
     @State private var showPdfImporter: Bool = false
     @State private var showBackupImporter: Bool = false
 
@@ -99,6 +102,8 @@ public struct ExamWorkspaceView: View {
         themeSettings: ThemeSettings,
         memoryStore: LearningMemoryStore,
         reportStore: AIReportStore,
+        answerKeyStore: AnswerKeyStore? = nil,
+        spacedReviewStore: SpacedReviewStore? = nil,
         launchBanner: String? = nil,
         initialQuestionId: String? = nil,
         openChatOnLaunch: Bool = false,
@@ -110,6 +115,8 @@ public struct ExamWorkspaceView: View {
         self.themeSettings = themeSettings
         self.memoryStore = memoryStore
         self.reportStore = reportStore
+        self.answerKeyStore = answerKeyStore ?? AnswerKeyStore()
+        self.spacedReviewStore = spacedReviewStore ?? SpacedReviewStore()
         self.launchBanner = launchBanner
         self.initialQuestionId = initialQuestionId
         self.openChatOnLaunch = openChatOnLaunch
@@ -258,6 +265,27 @@ public struct ExamWorkspaceView: View {
                 reportStore: reportStore,
                 memoryStore: memoryStore,
                 themeSettings: themeSettings
+            )
+        }
+        .sheet(isPresented: $showGradingSheet) {
+            GradingSheetView(
+                store: store,
+                library: library,
+                memoryStore: memoryStore,
+                answerKeyStore: answerKeyStore,
+                spacedReviewStore: spacedReviewStore,
+                palette: palette,
+                onStartVoiceReview: { item in
+                    startVoiceReviewFromGrading(item)
+                },
+                onAfterEnqueue: {
+                    HubSyncService.shared.triggerAutoSyncIfEnabled(
+                        library: library,
+                        memoryStore: memoryStore,
+                        latestQuestionId: store.activeQuestionId,
+                        dueReviewCount: spacedReviewStore.dueItems().count
+                    )
+                }
             )
         }
         .alert("发现未结束场次", isPresented: $showRecoveryAlert) {
@@ -835,12 +863,18 @@ public struct ExamWorkspaceView: View {
                         saveCurrentSessionToLibrary()
                         try? store.persistence.clearSnapshot()
                         showTimerPopover = false
-                        flashStatus("已交卷锁定，可前往「更多」导出 ZIP")
+                        flashStatus("已交卷锁定，可查看判分或导出 ZIP")
                         HubSyncService.shared.triggerAutoSyncIfEnabled(
                             library: library,
                             memoryStore: memoryStore,
-                            latestQuestionId: store.activeQuestionId
+                            latestQuestionId: store.activeQuestionId,
+                            dueReviewCount: spacedReviewStore.dueItems().count
                         )
+                        if answerKeyStore.record(for: store.paperHash) != nil {
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
+                                showGradingSheet = true
+                            }
+                        }
                     } label: {
                         Text("提前交卷")
                             .frame(maxWidth: .infinity)
@@ -854,14 +888,24 @@ public struct ExamWorkspaceView: View {
                         Button {
                             showTimerPopover = false
                             DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {
+                                showGradingSheet = true
+                            }
+                        } label: {
+                            Text("答案与自动判分")
+                                .frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .tint(palette.activeBg)
+                        Button {
+                            showTimerPopover = false
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {
                                 showAIReviewSheet = true
                             }
                         } label: {
                             Text("立即 AI 复盘")
                                 .frame(maxWidth: .infinity)
                         }
-                        .buttonStyle(.borderedProminent)
-                        .tint(palette.activeBg)
+                        .buttonStyle(.bordered)
                     }
                     .frame(maxWidth: .infinity)
                 }
@@ -1008,6 +1052,13 @@ public struct ExamWorkspaceView: View {
                         showMorePopover = false
                         DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {
                             showAIReviewSheet = true
+                        }
+                    }
+
+                    menuActionRow("答案与自动判分", systemImage: "checkmark.seal") {
+                        showMorePopover = false
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {
+                            showGradingSheet = true
                         }
                     }
 
@@ -1558,6 +1609,29 @@ public struct ExamWorkspaceView: View {
         }
         focusThread(targetThread)
         flashStatus("已锁定 \(targetThread.questionLabel)，侧边 AI 对话抽屉已展开")
+    }
+
+    private func startVoiceReviewFromGrading(_ item: QuestionGradeItem) {
+        _ = store.switchToQuestion(item.questionId, isRollback: false)
+        let pHash = store.paperHash ?? store.loadedPDF?.paperHash ?? "default_paper"
+        let pTitle = store.paperTitle ?? store.loadedPDF?.paperTitle ?? "模拟行测样卷.pdf"
+        let thread = memoryStore.createOrFocusThread(
+            paperHash: pHash,
+            paperTitle: pTitle,
+            questionLabel: "\(item.questionLabel) · \(item.moduleTag)",
+            canvasRect: item.canvasRect.cgRect,
+            initialMessage: nil
+        )
+        let summaryLine = "自动判分上下文：\(item.questionLabel)（\(item.status.label)），你的选择：\(item.userOption?.rawValue ?? "未答")，正确答案：\(item.correctOption.rawValue)，耗时 \(item.durationSec)s / 擦除 \(item.eraseCount) 次。请点左下角麦克风口述思路路径或直接提问分析偏差。"
+        let updated = (try? memoryStore.appendTurn(
+            threadId: thread.id,
+            role: .system,
+            content: summaryLine,
+            channelLabel: "自动判分联动",
+            modelLabel: "GradingEngine"
+        )) ?? thread
+        focusThread(updated)
+        flashStatus("已定位 \(item.questionLabel)，可直接语音对照复盘")
     }
 
     private func sendThinkingPathAnalysis(userPath: String, thread: QuestionChatThread) {
