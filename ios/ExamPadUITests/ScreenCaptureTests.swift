@@ -9,59 +9,59 @@ final class ScreenCaptureTests: XCTestCase {
     @MainActor
     func testCaptureFourScreenshots() throws {
         let app = XCUIApplication()
-        app.launchArguments = ["-UITestV15SeedDemo"]
+        app.launchArguments = ["-UITestV16SeedDemo"]
         app.launch()
 
         XCUIDevice.shared.orientation = .landscapeLeft
 
-        // 1. 主界面 2「学情统计」：验证 v1.4 P2 修复（4 列等宽 KPI 卡片 + 趋势曲线 X 轴日期完整露出）
-        let dashboardTab = app.buttons["学情统计"].firstMatch
-        XCTAssertTrue(dashboardTab.waitForExistence(timeout: 20), "底部「学情统计」Tab 未出现")
-        dashboardTab.tap()
-        let calendarHeading = app.staticTexts["近 28 天打卡与用时日历"].firstMatch
-        XCTAssertTrue(calendarHeading.waitForExistence(timeout: 10), "主界面 2「学情统计」内容未渲染")
+        // 1. 主界面 1「试卷库」：验证顶部「今日到期错题二刷（1/3/7 天）」横幅 + 一键导出错题本 PDF + 答案徽标
+        let redoBtn = app.buttons["start_blank_redo_btn"].firstMatch
+        XCTAssertTrue(redoBtn.waitForExistence(timeout: 20), "主界面 1 顶部「开始空白二刷」按钮未出现")
+        let exportBookBtn = app.buttons["export_mistake_book_btn"].firstMatch
+        XCTAssertTrue(exportBookBtn.waitForExistence(timeout: 8), "主界面 1 顶部「导出错题本 PDF」按钮未出现")
+        Thread.sleep(forTimeInterval: 0.9)
+        try captureAndSave(name: "02_v16_home_spaced_review.jpg")
+
+        // 2. 错题空白二刷工作台：原题高清裁切区 + 空白钢笔演算区 + 默认折叠防剧透错因
+        redoBtn.tap()
+        let masteredBtn = app.buttons["redo_mastered_btn"].firstMatch
+        XCTAssertTrue(masteredBtn.waitForExistence(timeout: 10), "空白二刷工作台底部「做对了」按钮未出现")
         Thread.sleep(forTimeInterval: 1.0)
-        try captureAndSave(name: "01_v15_dashboard_polished.jpg")
+        try captureAndSave(name: "03_v16_clean_redo_canvas.jpg")
 
-        // 2. 主界面 3「模型与记忆」：验证「跨助手数据互联（MCP / OpenAPI / 深度链接）」+ 三通道配置
-        let aiHubTab = app.buttons["模型与记忆"].firstMatch
-        XCTAssertTrue(aiHubTab.waitForExistence(timeout: 8), "底部「模型与记忆」Tab 未出现")
-        aiHubTab.tap()
-        let hubHeading = app.staticTexts["跨助手数据互联（MCP / OpenAPI / 深度链接）"].firstMatch
-        XCTAssertTrue(hubHeading.waitForExistence(timeout: 8), "主界面 3「跨助手数据互联」卡片未出现")
-        Thread.sleep(forTimeInterval: 1.0)
-        try captureAndSave(name: "02_v15_hub_mcp_sync.jpg")
+        let closeRedoBtn = app.buttons["关闭"].firstMatch
+        XCTAssertTrue(closeRedoBtn.waitForExistence(timeout: 6), "空白二刷工作台「关闭」按钮未出现")
+        closeRedoBtn.tap()
 
-        // 3. 通过「今日任务 (exampad://today)」深度链接直达做题页
-        let todayDeepLinkBtn = app.buttons["今日任务链接"].firstMatch
-        XCTAssertTrue(todayDeepLinkBtn.waitForExistence(timeout: 8), "未找到「今日任务链接」快捷触发按钮")
-        todayDeepLinkBtn.tap()
+        // 3. 一键导出「ExamPad 专属错题复习本 PDF」实时渲染预览页
+        XCTAssertTrue(exportBookBtn.waitForExistence(timeout: 8), "返回试卷库后未找到「导出错题本 PDF」")
+        exportBookBtn.tap()
+        let importBookBtn = app.buttons["导入本机试卷库"].firstMatch
+        XCTAssertTrue(importBookBtn.waitForExistence(timeout: 10), "错题本 PDF 预览页「导入本机试卷库」按钮未出现")
+        Thread.sleep(forTimeInterval: 1.2)
+        try captureAndSave(name: "04_v16_mistake_book_pdf_preview.jpg")
 
-        let backBtn = app.buttons["返回"].firstMatch
-        XCTAssertTrue(backBtn.waitForExistence(timeout: 12), "深度链接跳转后做题页「‹ 返回」未出现")
-        XCTAssertTrue(app.buttons["分屏"].firstMatch.waitForExistence(timeout: 8), "做题页右上角「分屏」按钮未出现")
-        XCTAssertTrue(
-            app.staticTexts["今日任务已就绪，可直接落笔开考"].firstMatch.waitForExistence(timeout: 6),
-            "深度链接跳转横幅「今日任务已就绪，可直接落笔开考」未出现"
-        )
-        Thread.sleep(forTimeInterval: 0.4)
-        try captureAndSave(name: "04_v15_deeplink_today_launch.jpg")
+        let closePreviewBtn = app.buttons["关闭"].firstMatch
+        XCTAssertTrue(closePreviewBtn.waitForExistence(timeout: 6), "错题本预览页「关闭」按钮未出现")
+        closePreviewBtn.tap()
 
-        // 4. 在做题页打开原位语音 + 思路路径对照分析 AI 对话抽屉
+        // 4. 进入做题页打开「⋯ 更多 -> 答案与自动判分」查看自动判分成绩单与优先复盘队列
+        let openPaperBtn = app.buttons["open_paper_模拟行测样卷.pdf"].firstMatch
+        XCTAssertTrue(openPaperBtn.waitForExistence(timeout: 10), "试卷卡片进入做题按钮未出现")
+        openPaperBtn.tap()
+
         let moreBtn = app.buttons["更多"].firstMatch
-        XCTAssertTrue(moreBtn.waitForExistence(timeout: 8), "做题页右上角「更多」按钮未出现")
+        XCTAssertTrue(moreBtn.waitForExistence(timeout: 12), "做题页右上角「更多」按钮未出现")
         moreBtn.tap()
 
-        let openVoiceDrawerBtn = app.buttons["打开原位语音对话"].firstMatch
-        XCTAssertTrue(openVoiceDrawerBtn.waitForExistence(timeout: 8), "更多菜单中「打开原位语音对话」未出现")
-        openVoiceDrawerBtn.tap()
+        let gradingMenuBtn = app.buttons["答案与自动判分"].firstMatch
+        XCTAssertTrue(gradingMenuBtn.waitForExistence(timeout: 8), "更多菜单中「答案与自动判分」未出现")
+        gradingMenuBtn.tap()
 
-        let micBtn = app.buttons["语音输入思路"].firstMatch
-        XCTAssertTrue(micBtn.waitForExistence(timeout: 10), "原位对话抽屉麦克风按钮未出现")
-        let thinkingPill = app.buttons["思路路径对照分析"].firstMatch
-        XCTAssertTrue(thinkingPill.waitForExistence(timeout: 8), "「思路路径对照分析」快捷胶囊未出现")
-        Thread.sleep(forTimeInterval: 1.2)
-        try captureAndSave(name: "03_v15_inline_voice_chat.jpg")
+        let enqueueBtn = app.buttons["enqueue_spaced_review_btn"].firstMatch
+        XCTAssertTrue(enqueueBtn.waitForExistence(timeout: 10), "判分成绩单「将错题加入 1/3/7 天二刷计划」按钮未出现")
+        Thread.sleep(forTimeInterval: 1.0)
+        try captureAndSave(name: "01_v16_grading_sheet.jpg")
     }
 
     private func captureAndSave(name: String) throws {
