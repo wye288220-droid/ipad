@@ -1,10 +1,12 @@
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// 主界面 1 · 试卷库：导入 PDF、搜索筛选、状态徽标与历史场次管理，点击试卷即全屏推入做题工作区
+/// 主界面 1 · 试卷库：导入 PDF、1/3/7 天错题空白二刷横幅、一键导出错题本 PDF、答案状态与历史场次管理
 public struct PapersHomeView: View {
     @ObservedObject public var library: PaperLibrary
     @ObservedObject public var themeSettings: ThemeSettings
+    @ObservedObject public var answerKeyStore: AnswerKeyStore
+    @ObservedObject public var spacedReviewStore: SpacedReviewStore
 
     public let onOpenPaper: (_ record: PaperRecord, _ forceNewSession: Bool) -> Void
     public let onLoadBuiltInMockPaper: () -> Void
@@ -18,14 +20,23 @@ public struct PapersHomeView: View {
     @State private var confirmDeletePaper: PaperRecord?
     @State private var feedbackBanner: String?
 
+    @State private var selectedPaperForAnswerKey: PaperRecord?
+    @State private var showRedoWorkbench: Bool = false
+    @State private var redoSessionItems: [SpacedReviewItem] = []
+    @State private var mistakeBookPDFData: Data?
+
     public init(
         library: PaperLibrary,
         themeSettings: ThemeSettings,
+        answerKeyStore: AnswerKeyStore? = nil,
+        spacedReviewStore: SpacedReviewStore? = nil,
         onOpenPaper: @escaping (_ record: PaperRecord, _ forceNewSession: Bool) -> Void,
         onLoadBuiltInMockPaper: @escaping () -> Void
     ) {
         self.library = library
         self.themeSettings = themeSettings
+        self.answerKeyStore = answerKeyStore ?? AnswerKeyStore()
+        self.spacedReviewStore = spacedReviewStore ?? SpacedReviewStore()
         self.onOpenPaper = onOpenPaper
         self.onLoadBuiltInMockPaper = onLoadBuiltInMockPaper
     }
@@ -44,8 +55,10 @@ public struct PapersHomeView: View {
         let snapshots = library.loadAllSessionSnapshots()
 
         ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
+            VStack(alignment: .leading, spacing: 14) {
                 headerToolbar
+
+                spacedReviewBannerCard
 
                 if let feedbackBanner {
                     Text(feedbackBanner)
@@ -114,6 +127,121 @@ public struct PapersHomeView: View {
         } message: {
             Text(confirmDeletePaper?.paperTitle ?? "")
         }
+        .sheet(item: $selectedPaperForAnswerKey) { paper in
+            AnswerKeyImportSheet(
+                paper: paper,
+                library: library,
+                answerKeyStore: answerKeyStore,
+                palette: palette
+            )
+        }
+        .fullScreenCover(isPresented: $showRedoWorkbench) {
+            MistakeRedoView(
+                library: library,
+                themeSettings: themeSettings,
+                spacedReviewStore: spacedReviewStore,
+                initialItems: redoSessionItems
+            )
+        }
+        .sheet(isPresented: .constant(mistakeBookPDFData != nil), onDismiss: { mistakeBookPDFData = nil }) {
+            if let data = mistakeBookPDFData {
+                let items = spacedReviewStore.dueItems().isEmpty ? spacedReviewStore.activeItems : spacedReviewStore.dueItems()
+                MistakeBookPreviewSheet(
+                    pdfData: data,
+                    itemCount: items.count,
+                    library: library,
+                    palette: palette
+                ) { importedTitle in
+                    feedbackBanner = "已将错题本导入本地试卷库：\(importedTitle)"
+                }
+            }
+        }
+    }
+
+    private var spacedReviewBannerCard: some View {
+        let due = spacedReviewStore.dueItems()
+        let active = spacedReviewStore.activeItems
+        let targetList = due.isEmpty ? active : due
+        let s0 = targetList.filter { $0.stage == 0 }.count
+        let s1 = targetList.filter { $0.stage == 1 }.count
+        let s2 = targetList.filter { $0.stage >= 2 }.count
+
+        return HStack(spacing: 12) {
+            Image(systemName: "repeat.circle.fill")
+                .font(.system(size: 24))
+                .foregroundColor(due.isEmpty ? palette.textSecondary : palette.activeBg)
+
+            VStack(alignment: .leading, spacing: 3) {
+                Text(due.isEmpty
+                     ? "1/3/7 天错题二刷计划（今日到期 0 题 · 计划内 \(active.count) 题）"
+                     : "今日到期错题二刷（\(due.count) 题 · 1/3/7 天计划）")
+                    .font(.system(size: 14.5, weight: .bold))
+                    .foregroundColor(palette.textPrimary)
+
+                Text(targetList.isEmpty
+                     ? "录入试卷答案并交卷自动判分后，可将错题一键加入 1/3/7 天遗忘曲线空白二刷或导出 A4 错题本 PDF。"
+                     : "分阶队列：+1天巩固 \(s0) 题 · +3天强化 \(s1) 题 · +7天验收 \(s2) 题（打开空白稿纸重做，默认不剧透旧错因）")
+                    .font(.system(size: 11.5))
+                    .foregroundColor(palette.textSecondary)
+                    .lineLimit(2)
+            }
+
+            Spacer(minLength: 8)
+
+            HStack(spacing: 8) {
+                Button {
+                    let items = due.isEmpty ? active : due
+                    guard !items.isEmpty else {
+                        feedbackBanner = "当前暂无待二刷错题，先打开试卷交卷判分后即可加入计划。"
+                        return
+                    }
+                    redoSessionItems = items
+                    showRedoWorkbench = true
+                } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: "pencil.tip.crop.circle")
+                        Text("开始空白二刷")
+                            .fontWeight(.semibold)
+                    }
+                    .font(.system(size: 12.5))
+                    .foregroundColor(targetList.isEmpty ? palette.textSecondary : palette.activeFg)
+                    .padding(.horizontal, 13)
+                    .frame(height: 36)
+                    .background(targetList.isEmpty ? palette.muted : palette.activeBg)
+                    .cornerRadius(AppTheme.innerRadius)
+                }
+                .buttonStyle(.plain)
+                .disabled(targetList.isEmpty)
+                .accessibilityIdentifier("start_blank_redo_btn")
+
+                Button {
+                    let exportItems = due.isEmpty ? active : due
+                    mistakeBookPDFData = MistakeBookPDFExporter.exportPDFData(
+                        items: exportItems,
+                        library: library
+                    )
+                } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: "doc.richtext")
+                        Text("导出错题本 PDF")
+                            .fontWeight(.semibold)
+                    }
+                    .font(.system(size: 12.5))
+                    .foregroundColor(palette.textPrimary)
+                    .padding(.horizontal, 13)
+                    .frame(height: 36)
+                    .background(palette.muted)
+                    .cornerRadius(AppTheme.innerRadius)
+                    .overlay(RoundedRectangle(cornerRadius: AppTheme.innerRadius).stroke(palette.border, lineWidth: 1))
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("export_mistake_book_btn")
+            }
+        }
+        .padding(14)
+        .background(palette.surface)
+        .cornerRadius(AppTheme.outerRadius)
+        .overlay(RoundedRectangle(cornerRadius: AppTheme.outerRadius).stroke(due.isEmpty ? palette.border : palette.activeBg.opacity(0.45), lineWidth: 1.2))
     }
 
     private var headerToolbar: some View {
@@ -256,14 +384,32 @@ public struct PapersHomeView: View {
 
                 Spacer(minLength: 6)
 
-                Text(statusInfo.label)
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundColor(statusInfo.fg)
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 4)
-                    .background(statusInfo.bg)
-                    .cornerRadius(6)
-                    .overlay(RoundedRectangle(cornerRadius: 6).stroke(statusInfo.border, lineWidth: 1))
+                HStack(spacing: 6) {
+                    let ansCount = answerKeyStore.answerCount(for: paper.paperHash)
+                    Button {
+                        selectedPaperForAnswerKey = paper
+                    } label: {
+                        Text(ansCount > 0 ? "已录 \(ansCount) 题答案" : "录入答案")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundColor(ansCount > 0 ? AppTheme.success : palette.textPrimary)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 4)
+                            .background(ansCount > 0 ? AppTheme.success.opacity(0.12) : palette.muted)
+                            .cornerRadius(6)
+                            .overlay(RoundedRectangle(cornerRadius: 6).stroke(ansCount > 0 ? AppTheme.success.opacity(0.4) : palette.border, lineWidth: 1))
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("answer_key_btn_\(paper.paperTitle)")
+
+                    Text(statusInfo.label)
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundColor(statusInfo.fg)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 4)
+                        .background(statusInfo.bg)
+                        .cornerRadius(6)
+                        .overlay(RoundedRectangle(cornerRadius: 6).stroke(statusInfo.border, lineWidth: 1))
+                }
             }
 
             if let latestSnap {
