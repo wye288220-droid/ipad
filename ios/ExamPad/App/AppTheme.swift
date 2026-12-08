@@ -71,6 +71,22 @@ public enum AppAppearanceTheme: String, CaseIterable, Codable, Identifiable, Sen
     }
 }
 
+/// 跨场次持久化设置：是否启用「仅 Apple Pencil 写（手指单指直拖画布）」
+public enum PencilOnlySettings {
+    public static let storageKey = "exam_pad_pencil_only_v1"
+
+    public static func isEnabled(defaults: UserDefaults = .standard) -> Bool {
+        if defaults.object(forKey: storageKey) == nil {
+            return true
+        }
+        return defaults.bool(forKey: storageKey)
+    }
+
+    public static func setEnabled(_ enabled: Bool, defaults: UserDefaults = .standard) {
+        defaults.set(enabled, forKey: storageKey)
+    }
+}
+
 /// 主题可观察状态容器，确保 App 顶层状态栏配色与所有工作区组件同步刷新
 @MainActor
 public final class ThemeSettings: ObservableObject {
@@ -231,7 +247,7 @@ public enum AppTheme {
     }
 
     public static func bottomBarHeight(scale: CGFloat) -> CGFloat {
-        50.0 * scale
+        max(54.0, 58.0 * scale)
     }
 
     public static func topIconSize(scale: CGFloat) -> CGFloat {
