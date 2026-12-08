@@ -26,8 +26,8 @@ public enum PenSlot: String, CaseIterable, Codable, Sendable {
 
     public var baseWidth: Double {
         switch self {
-        case .fine: return 1.8
-        case .bold: return 3.4
+        case .fine: return 2.2
+        case .bold: return 4.2
         case .highlighter: return 14.0
         }
     }
@@ -35,9 +35,9 @@ public enum PenSlot: String, CaseIterable, Codable, Sendable {
     public func defaultStyle(boldColorHex: String = "#1d4ed8") -> StrokeStyleMeta {
         switch self {
         case .fine:
-            return StrokeStyleMeta(slot: "fine", color: "#111827", width: 1.8, composite: "source-over")
+            return StrokeStyleMeta(slot: "fine", color: "#111827", width: 2.2, composite: "source-over")
         case .bold:
-            return StrokeStyleMeta(slot: "bold", color: boldColorHex, width: 3.4, composite: "source-over")
+            return StrokeStyleMeta(slot: "bold", color: boldColorHex, width: 4.2, composite: "source-over")
         case .highlighter:
             return StrokeStyleMeta(slot: "highlighter", color: "rgba(250, 204, 21, 0.36)", width: 14.0, composite: "multiply")
         }

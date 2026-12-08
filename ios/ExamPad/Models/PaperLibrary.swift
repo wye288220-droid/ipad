@@ -255,6 +255,10 @@ public final class PaperLibrary: ObservableObject {
         return try? decoder.decode(SessionSnapshot.self, from: data)
     }
 
+    public func loadAllSessionSnapshots() -> [SessionSnapshot] {
+        readAllSnapshots()
+    }
+
     public func deleteSession(sessionId: String) throws {
         let url = sessionsDirURL.appendingPathComponent("\(sessionId).json")
         if FileManager.default.fileExists(atPath: url.path) {

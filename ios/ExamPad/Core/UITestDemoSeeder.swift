@@ -1,0 +1,317 @@
+import Foundation
+import CoreGraphics
+
+/// UI 测试与首次体验演示数据注入器（纯本地 documents 目录，仅在 -UITestV14SeedDemo / -UITestV13SeedDemo 启动参数下自动触发）
+@MainActor
+public enum UITestDemoSeeder {
+    private static var hasSeededInProcess = false
+
+    public static func seedIfNeeded(
+        library: PaperLibrary,
+        memoryStore: LearningMemoryStore,
+        themeSettings: ThemeSettings? = nil,
+        now: Date = Date()
+    ) {
+        let args = ProcessInfo.processInfo.arguments
+        let isV14 = args.contains("-UITestV14SeedDemo")
+        let isV13 = args.contains("-UITestV13SeedDemo")
+        guard isV14 || isV13 else { return }
+        guard !hasSeededInProcess else { return }
+        hasSeededInProcess = true
+
+        if isV14 {
+            themeSettings?.theme = .light
+            PencilOnlySettings.setEnabled(true)
+        }
+
+        let mockPdfData = MockExamPDFGenerator.generateMockPaperData()
+        guard let loadedMock = PDFStripRenderer.loadPaper(
+            pdfData: mockPdfData,
+            title: "模拟行测样卷.pdf",
+            seamless: true
+        ) else { return }
+
+        if let res = try? library.importPaper(pdfData: mockPdfData, title: loadedMock.paperTitle, pageCount: loadedMock.slices.count) {
+            seedSessionsAndWorkspaceStrokes(
+                library: library,
+                primaryHash: res.record.paperHash,
+                primaryTitle: res.record.paperTitle,
+                layoutMap: loadedMock.layoutMap,
+                now: now
+            )
+        }
+
+        if library.papers.count < 3 {
+            let secondaryTitle = "2026 国考副省级模考卷.pdf"
+            let secData = MockExamPDFGenerator.generateMockPaperData(title: secondaryTitle)
+            _ = try? library.importPaper(pdfData: secData, title: secondaryTitle, pageCount: 3)
+
+            let drillTitle = "资料分析速算百化分专项.pdf"
+            let drillData = MockExamPDFGenerator.generateMockPaperData(title: drillTitle)
+            _ = try? library.importPaper(pdfData: drillData, title: drillTitle, pageCount: 3)
+        }
+
+        seedMemoryAndLedger(
+            memoryStore: memoryStore,
+            loadedMock: loadedMock,
+            now: now
+        )
+    }
+
+    private static func seedSessionsAndWorkspaceStrokes(
+        library: PaperLibrary,
+        primaryHash: String,
+        primaryTitle: String,
+        layoutMap: [LayoutBlock],
+        now: Date
+    ) {
+        let calendar = StudyDashboardMetrics.defaultCalendar
+        let todayStart = calendar.startOfDay(for: now)
+        let dayMs = { (daysAgo: Int, hourOffset: Int) -> Int64 in
+            let d = calendar.date(byAdding: .day, value: -daysAgo, to: todayStart) ?? todayStart
+            let h = calendar.date(byAdding: .hour, value: hourOffset, to: d) ?? d
+            return Int64((h.timeIntervalSince1970 * 1000.0).rounded())
+        }
+
+        // 近 6 天连续打卡 + 第 10 天历史记录，呈现 6 天连续打卡与多色热力分布
+        let historicalSpecs: [(daysAgo: Int, durationMin: Int, title: String, ended: Bool)] = [
+            (10, 42, "2026 国考副省级模考卷.pdf", true),
+            (5, 28, "资料分析速算百化分专项.pdf", true),
+            (4, 36, "2026 国考副省级模考卷.pdf", true),
+            (3, 52, "资料分析速算百化分专项.pdf", true),
+            (2, 65, "2026 国考副省级模考卷.pdf", true),
+            (1, 34, "资料分析速算百化分专项.pdf", true)
+        ]
+
+        for (idx, item) in historicalSpecs.enumerated() {
+            let sid = String(format: "s_demo_hist_%02d", idx + 1)
+            if library.loadSessionSnapshot(sessionId: sid) != nil { continue }
+            let start = dayMs(item.daysAgo, 19)
+            let end = start + Int64(item.durationMin * 60 * 1000)
+            let meta = SessionMeta(
+                sessionId: sid,
+                mode: .practice,
+                startTs: start,
+                endTs: item.ended ? end : nil,
+                endReason: item.ended ? .manual : nil,
+                timeLimitMs: nil,
+                paperHash: primaryHash,
+                paperTitle: item.title,
+                layoutMap: layoutMap,
+                strokeStyles: [:],
+                answerInputMode: "handwriting_ai"
+            )
+            let startEv = ExamEvent(
+                eventId: "ev_hist_\(idx)_1",
+                seq: 1,
+                ts: start,
+                type: .sessionStart,
+                payload: .sessionStart(mode: .practice, timeLimitMs: nil)
+            )
+            let endEv = ExamEvent(
+                eventId: "ev_hist_\(idx)_2",
+                seq: 2,
+                ts: end,
+                type: .sessionEnd,
+                payload: .sessionEnd(reason: .manual)
+            )
+            let snap = SessionSnapshot(
+                session: meta,
+                questionIds: ["q001", "q002", "q003"],
+                events: [startEv, endEv],
+                flushedAtTs: end,
+                updatedAt: end
+            )
+            try? library.saveSessionSnapshot(snap)
+        }
+
+        // 今日活跃场次（关联模拟行测样卷，含多采样点钢笔笔锋笔迹 + 黑白主色 #111827 -> 黑夜下渲染为纯白 #F4F4F5）
+        let activeSid = "s_demo_active_v14"
+        if library.loadSessionSnapshot(sessionId: activeSid) == nil {
+            let startTs = dayMs(0, 9)
+            let tempStore = SessionStore(
+                sessionId: activeSid,
+                mode: .strictExam,
+                timeLimitMs: 120 * 60 * 1000,
+                paperHash: primaryHash,
+                paperTitle: primaryTitle,
+                layoutMap: layoutMap,
+                questionIds: ["q001", "q002", "q003", "q004", "q005"],
+                nowWallMsFn: { startTs + 15_000 },
+                nowMonoMsFn: { 10_000 }
+            )
+            _ = tempStore.start()
+
+            // 1) 粗笔默认黑/白槽（#111827，在黑夜模式中渲染为真实纯白 #F4F4F5 钢笔笔迹）— 在第 1 页右半部分演示起收笔锋
+            let whiteInkStroke1: [StrokeSample] = [
+                StrokeSample(ts: startTs + 1_000, x: 1060, y: 310, f: 0.30),
+                StrokeSample(ts: startTs + 1_030, x: 1105, y: 294, f: 0.88),
+                StrokeSample(ts: startTs + 1_060, x: 1168, y: 292, f: 1.15),
+                StrokeSample(ts: startTs + 1_090, x: 1226, y: 312, f: 1.00),
+                StrokeSample(ts: startTs + 1_120, x: 1205, y: 344, f: 0.80),
+                StrokeSample(ts: startTs + 1_150, x: 1135, y: 350, f: 0.65),
+                StrokeSample(ts: startTs + 1_180, x: 1068, y: 330, f: 0.28)
+            ]
+            _ = tempStore.addStroke(samples: whiteInkStroke1, style: PenSlot.bold.defaultStyle(boldColorHex: "#111827"))
+
+            // 2) 细笔（黑夜模式下为柔白 #E4E4E7）— 演算横线与钢笔起收笔尖
+            let fineWhiteStroke: [StrokeSample] = [
+                StrokeSample(ts: startTs + 2_200, x: 1060, y: 392, f: 0.25),
+                StrokeSample(ts: startTs + 2_240, x: 1118, y: 386, f: 0.92),
+                StrokeSample(ts: startTs + 2_280, x: 1185, y: 384, f: 1.10),
+                StrokeSample(ts: startTs + 2_320, x: 1255, y: 390, f: 0.78),
+                StrokeSample(ts: startTs + 2_360, x: 1308, y: 396, f: 0.25)
+            ]
+            _ = tempStore.addStroke(samples: fineWhiteStroke, style: PenSlot.fine.defaultStyle())
+
+            // 3) 粗笔白色勾号（#111827 -> 黑夜 #F4F4F5）
+            let whiteCheckStroke: [StrokeSample] = [
+                StrokeSample(ts: startTs + 3_500, x: 1076, y: 448, f: 0.32),
+                StrokeSample(ts: startTs + 3_530, x: 1100, y: 472, f: 0.96),
+                StrokeSample(ts: startTs + 3_560, x: 1122, y: 492, f: 1.22),
+                StrokeSample(ts: startTs + 3_590, x: 1166, y: 454, f: 0.95),
+                StrokeSample(ts: startTs + 3_620, x: 1214, y: 422, f: 0.58),
+                StrokeSample(ts: startTs + 3_650, x: 1246, y: 406, f: 0.22)
+            ]
+            _ = tempStore.addStroke(samples: whiteCheckStroke, style: PenSlot.bold.defaultStyle(boldColorHex: "#111827"))
+
+            // 4) 粗笔亮蓝（#1d4ed8 -> 黑夜 #60A5FA）画箭头
+            let blueStroke: [StrokeSample] = [
+                StrokeSample(ts: startTs + 4_500, x: 1252, y: 318, f: 0.35),
+                StrokeSample(ts: startTs + 4_540, x: 1292, y: 320, f: 1.05),
+                StrokeSample(ts: startTs + 4_580, x: 1332, y: 322, f: 0.85),
+                StrokeSample(ts: startTs + 4_610, x: 1312, y: 306, f: 0.30)
+            ]
+            _ = tempStore.addStroke(samples: blueStroke, style: PenSlot.bold.defaultStyle(boldColorHex: "#1d4ed8"))
+
+            try? library.saveSessionSnapshot(tempStore.makeSnapshot())
+        }
+    }
+
+    private static func seedMemoryAndLedger(
+        memoryStore: LearningMemoryStore,
+        loadedMock: LoadedPDFPaper,
+        now: Date
+    ) {
+        if memoryStore.ledger.isEmpty {
+            try? memoryStore.saveUserCustomNotes("1. 资料分析比重差先看方向再算数值，首位接近再精算。\n2. 数量关系优先设最小公倍数，少列高次方程。\n3. 判断推理注意因果倒置与偷换概念。")
+
+            let cal = StudyDashboardMetrics.defaultCalendar
+            let todayStart = cal.startOfDay(for: now)
+            let dayMs = { (daysAgo: Int) -> Int64 in
+                let d = cal.date(byAdding: .day, value: -daysAgo, to: todayStart) ?? todayStart
+                return Int64((d.timeIntervalSince1970 * 1000.0).rounded()) + 36_000_000
+            }
+
+            let demoLedger: [MistakeLedgerEntry] = [
+                MistakeLedgerEntry(
+                    createdAt: dayMs(5),
+                    paperHash: loadedMock.paperHash,
+                    paperTitle: loadedMock.paperTitle,
+                    questionLabel: "第 1 题（工程合作效率）",
+                    moduleTag: "数量关系",
+                    errorTags: ["特值未设整数"],
+                    durationSec: 88,
+                    pauseCount: 2,
+                    eraseCount: 3,
+                    summary: "直接按 1/12 + 1/18 设未知数，通分耗时过长。",
+                    takeaway: "设工作总量为最小公倍数 36，效率比一目了然。"
+                ),
+                MistakeLedgerEntry(
+                    createdAt: dayMs(4),
+                    paperHash: loadedMock.paperHash,
+                    paperTitle: loadedMock.paperTitle,
+                    questionLabel: "第 2 题（加强削弱论证）",
+                    moduleTag: "判断推理",
+                    errorTags: ["因果倒置"],
+                    durationSec: 62,
+                    pauseCount: 1,
+                    eraseCount: 2,
+                    summary: "误把伴随现象当作原因，漏看对照实验组样本。",
+                    takeaway: "先抓论点主谓宾，再核对实验差异变量。"
+                ),
+                MistakeLedgerEntry(
+                    createdAt: dayMs(3),
+                    paperHash: loadedMock.paperHash,
+                    paperTitle: loadedMock.paperTitle,
+                    questionLabel: "第 3 题（两期比重差）",
+                    moduleTag: "资料分析",
+                    errorTags: ["方向看反", "估算截位偏大"],
+                    durationSec: 68,
+                    pauseCount: 1,
+                    eraseCount: 2,
+                    summary: "把上年 15.7% 与当年 16.4% 方向弄反。",
+                    takeaway: "题干年份下先画箭头 24 -> 25 再算差值。"
+                ),
+                MistakeLedgerEntry(
+                    createdAt: dayMs(2),
+                    paperHash: loadedMock.paperHash,
+                    paperTitle: loadedMock.paperTitle,
+                    questionLabel: "第 4 题（主旨概括转折）",
+                    moduleTag: "言语理解",
+                    errorTags: ["忽略转折重心"],
+                    durationSec: 48,
+                    pauseCount: 0,
+                    eraseCount: 1,
+                    summary: "被前文背景例证干扰，错选了转折前的对策。",
+                    takeaway: "紧盯「然而 / 事实上」之后的核心句。"
+                ),
+                MistakeLedgerEntry(
+                    createdAt: dayMs(1),
+                    paperHash: loadedMock.paperHash,
+                    paperTitle: loadedMock.paperTitle,
+                    questionLabel: "第 5 题（增长率百化分）",
+                    moduleTag: "资料分析",
+                    errorTags: ["估算截位偏大"],
+                    durationSec: 44,
+                    pauseCount: 0,
+                    eraseCount: 1,
+                    summary: "11.2% 误按 15% 估大，落入干扰项。",
+                    takeaway: "11.1% ≈ 1/9，直除一次锁定区间。"
+                ),
+                MistakeLedgerEntry(
+                    createdAt: dayMs(0),
+                    paperHash: loadedMock.paperHash,
+                    paperTitle: loadedMock.paperTitle,
+                    questionLabel: "第 6 题（图形对称与数量）",
+                    moduleTag: "判断推理",
+                    errorTags: ["漏数对称轴交点"],
+                    durationSec: 39,
+                    pauseCount: 0,
+                    eraseCount: 0,
+                    summary: "前 4 图对称轴顺时针旋转 45 度，第 5 图未验证交点位置。",
+                    takeaway: "轴对称高频考点优先看方向 + 过点/过线关系。"
+                )
+            ]
+            for entry in demoLedger {
+                try? memoryStore.addLedgerEntry(entry)
+            }
+        }
+
+        if memoryStore.threadsForPaper(paperHash: loadedMock.paperHash).isEmpty {
+            let s0 = loadedMock.slices.first
+            let baseTop = (s0?.canvasCGRect.minY ?? 40.0) - (s0?.trimTop ?? 14.0)
+            let demoRect = CGRect(x: 616, y: baseTop + 487, width: 762, height: 200)
+            let t = memoryStore.createOrFocusThread(
+                paperHash: loadedMock.paperHash,
+                paperTitle: loadedMock.paperTitle,
+                questionLabel: "第 1 题 · 比重差",
+                canvasRect: demoRect
+            )
+            _ = try? memoryStore.appendTurn(
+                threadId: t.id,
+                role: .user,
+                content: "这道题我反复涂改了两次，为什么总是把上升/下降选反？",
+                channelLabel: "CLI 网关",
+                modelLabel: "codex"
+            )
+            _ = try? memoryStore.appendTurn(
+                threadId: t.id,
+                role: .assistant,
+                content: "快速防错法：在题干年份下画箭头 `24 → 25 (+0.7%)`，题问 2024 相对 2025 则逆箭头即 **下降 0.7 个百分点（B）**。",
+                channelLabel: "CLI 网关",
+                modelLabel: "codex"
+            )
+        }
+    }
+}

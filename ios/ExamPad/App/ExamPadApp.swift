@@ -6,6 +6,8 @@ struct ExamPadApp: App {
     @StateObject private var library: PaperLibrary
     @StateObject private var store: SessionStore
     @StateObject private var themeSettings = ThemeSettings()
+    @StateObject private var memoryStore = LearningMemoryStore()
+    @StateObject private var reportStore = AIReportStore()
 
     init() {
         let lib = PaperLibrary()
@@ -16,8 +18,14 @@ struct ExamPadApp: App {
 
     var body: some Scene {
         WindowGroup {
-            ExamWorkspaceView(store: store, library: library, themeSettings: themeSettings)
-                .preferredColorScheme(themeSettings.theme == .dark ? .dark : .light)
+            MainTabShellView(
+                store: store,
+                library: library,
+                themeSettings: themeSettings,
+                memoryStore: memoryStore,
+                reportStore: reportStore
+            )
+            .preferredColorScheme(themeSettings.theme == .dark ? .dark : .light)
         }
         .onChange(of: scenePhase) { _, newPhase in
             if newPhase == .background || newPhase == .inactive {

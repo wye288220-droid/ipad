@@ -9,60 +9,54 @@ final class ScreenCaptureTests: XCTestCase {
     @MainActor
     func testCaptureFourScreenshots() throws {
         let app = XCUIApplication()
-        app.launchArguments = ["-UITestV13SeedDemo"]
+        app.launchArguments = ["-UITestV14SeedDemo"]
         app.launch()
 
         XCUIDevice.shared.orientation = .landscapeLeft
-        let splitBtn = app.buttons["分屏"].firstMatch
-        XCTAssertTrue(splitBtn.waitForExistence(timeout: 20), "主界面顶部「分屏」按钮未出现")
-        let moreBtn = app.buttons["更多"].firstMatch
-        XCTAssertTrue(moreBtn.waitForExistence(timeout: 10), "顶部「更多」按钮未出现")
+
+        // 1. 主界面 1「试卷库」
+        let papersTab = app.buttons["试卷库"].firstMatch
+        XCTAssertTrue(papersTab.waitForExistence(timeout: 20), "主界面底部「试卷库」Tab 未出现")
+        let importBtn = app.buttons["+ 导入 PDF"].firstMatch
+        XCTAssertTrue(importBtn.waitForExistence(timeout: 10), "主界面 1「+ 导入 PDF」按钮未出现")
         Thread.sleep(forTimeInterval: 1.0)
+        try captureAndSave(name: "01_v14_home_papers.jpg")
 
-        // 1. 慢速上滑至第 1 页末尾与第 2 页开头接缝处，拍摄「无缝去页码长纸」
-        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.80))
-            .press(forDuration: 0.08, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.22)), withVelocity: .slow, thenHoldForDuration: 0.1)
-        Thread.sleep(forTimeInterval: 0.4)
-        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.78))
-            .press(forDuration: 0.08, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.30)), withVelocity: .slow, thenHoldForDuration: 0.1)
-        Thread.sleep(forTimeInterval: 0.9)
-        try captureAndSave(name: "01_v13_seamless_paper.jpg")
-
-        // 2. 回到第 1 题位置并点击原位批注标，展开「左看 PDF + 右侧丝滑 AI 对话抽屉」
-        let fitBtn = app.buttons["归位"].firstMatch
-        XCTAssertTrue(fitBtn.waitForExistence(timeout: 5), "未找到「归位」按钮")
-        fitBtn.tap()
-        Thread.sleep(forTimeInterval: 0.9)
-
-        let pinBtn = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "第 1 题")).firstMatch
-        if !pinBtn.waitForExistence(timeout: 5) || !pinBtn.isHittable {
-            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.65))
-                .press(forDuration: 0.06, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.42)), withVelocity: .slow, thenHoldForDuration: 0.08)
-            Thread.sleep(forTimeInterval: 0.6)
-        }
-        XCTAssertTrue(pinBtn.waitForExistence(timeout: 6), "未找到画布原位批注标「第 1 题」")
-        pinBtn.tap()
-        Thread.sleep(forTimeInterval: 1.2)
-        try captureAndSave(name: "02_v13_inline_chat_drawer.jpg")
-
-        // 3. 从抽屉顶栏进入 AI 工作台并切换至「记忆档案」Tab
-        let openSettingsBtn = app.buttons["切换 AI 通道与记忆"].firstMatch
-        XCTAssertTrue(openSettingsBtn.waitForExistence(timeout: 6), "未找到抽屉「切换 AI 通道与记忆」按钮")
-        openSettingsBtn.tap()
-        Thread.sleep(forTimeInterval: 0.9)
-
-        let memoryTabBtn = app.buttons["记忆档案"].firstMatch
-        XCTAssertTrue(memoryTabBtn.waitForExistence(timeout: 6), "未找到「记忆档案」Tab")
-        memoryTabBtn.tap()
+        // 2. 主界面 2「学情统计」
+        let dashboardTab = app.buttons["学情统计"].firstMatch
+        XCTAssertTrue(dashboardTab.waitForExistence(timeout: 8), "底部「学情统计」Tab 未出现")
+        dashboardTab.tap()
+        let calendarHeading = app.staticTexts["近 28 天打卡与用时日历"].firstMatch
+        XCTAssertTrue(calendarHeading.waitForExistence(timeout: 8), "主界面 2「学情统计」内容未渲染")
         Thread.sleep(forTimeInterval: 1.0)
-        try captureAndSave(name: "03_v13_memory_archive.jpg")
+        try captureAndSave(name: "02_v14_home_dashboard.jpg")
 
-        // 4. 切换至「接口设置」Tab 拍摄三通道与 CLI 订阅网关配置
-        let settingsTabBtn = app.buttons["接口设置"].firstMatch
-        XCTAssertTrue(settingsTabBtn.waitForExistence(timeout: 5), "未找到「接口设置」Tab")
-        settingsTabBtn.tap()
+        // 3. 主界面 3「模型与记忆」
+        let aiHubTab = app.buttons["模型与记忆"].firstMatch
+        XCTAssertTrue(aiHubTab.waitForExistence(timeout: 8), "底部「模型与记忆」Tab 未出现")
+        aiHubTab.tap()
+        let cliHeading = app.staticTexts["CLI 订阅网关直连"].firstMatch
+        XCTAssertTrue(cliHeading.waitForExistence(timeout: 8), "主界面 3「模型与记忆」未渲染")
         Thread.sleep(forTimeInterval: 1.0)
-        try captureAndSave(name: "04_v13_cli_gateway_settings.jpg")
+        try captureAndSave(name: "03_v14_home_models.jpg")
+
+        // 4. 切为黑夜模式 -> 切回主界面 1 -> 点开试卷进入「黑夜做题页（含白墨钢笔笔锋 + 返回按钮 + 已去拖动）」
+        let darkThemeBtn = app.buttons["黑夜"].firstMatch
+        XCTAssertTrue(darkThemeBtn.waitForExistence(timeout: 6), "「黑夜」主题切换按钮未出现")
+        darkThemeBtn.tap()
+        Thread.sleep(forTimeInterval: 0.6)
+
+        papersTab.tap()
+        let openMockBtn = app.buttons["open_paper_模拟行测样卷.pdf"].firstMatch
+        XCTAssertTrue(openMockBtn.waitForExistence(timeout: 8), "未找到演示试卷入口按钮")
+        openMockBtn.tap()
+
+        let backBtn = app.buttons["返回"].firstMatch
+        XCTAssertTrue(backBtn.waitForExistence(timeout: 12), "做题页左上角「‹ 返回」按钮未出现")
+        XCTAssertTrue(app.buttons["分屏"].firstMatch.waitForExistence(timeout: 8), "做题页右上角「分屏」按钮未出现")
+        XCTAssertFalse(app.buttons["拖动"].exists, "做题页底栏不应再出现「拖动」按钮")
+        Thread.sleep(forTimeInterval: 1.3)
+        try captureAndSave(name: "04_v14_workspace_dark_fountain.jpg")
     }
 
     private func captureAndSave(name: String) throws {
