@@ -1,6 +1,8 @@
 import Foundation
 import Combine
 
+public typealias CodableRect = CanvasRectData
+
 /// 艾宾浩斯 1 / 3 / 7 天遗忘曲线错题二刷条目（存 Documents/ExamPadData/spaced_review/items.json）
 public struct SpacedReviewItem: Codable, Equatable, Identifiable, Sendable {
     public let id: String
