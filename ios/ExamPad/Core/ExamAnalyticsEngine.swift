@@ -550,27 +550,34 @@ public enum ExamAnalyticsEngine {
         }
 
         lines.append("")
-        lines.append("## 三、请严格按以下 3 个维度输出简体中文复盘结论")
-        lines.append("1. **卡点还原**：结合图片中的蓝→紫→红书写演变顺序、长停笔时间戳与反复擦除热区，还原我在哪一步看错条件、列错式子或陷入算术卡顿。")
-        lines.append("2. **错因归类**：从「概念/公式混淆」「资料定位慢」「精算硬算过多」「粗心抄错数/改错选项」「时间分配失衡」中精准归因并给出依据。")
-        lines.append("3. **提速建议**：针对本题/本卷给出可落地的考场提速技巧（例如截位直除精度、百化分/放缩口算替代、草稿分区规范与止损跳题阈值）。")
+        lines.append("## 三、请严格按「题型优先」结构化格式输出简体中文复盘结论")
+        lines.append("1. **【核心题型】**：先精确判定所属行测模块与二级/三级题型标签（如 `资料分析 · 两期比重差`、`资料分析 · 基期计算`、`数量关系 · 工程问题`、`判断推理 · 削弱质疑`）。")
+        lines.append("2. **【母题特征与通用解法】**：总结怎么一眼识别这类母题及考场标准速算/破题步骤（含截位直除、百化分或口算技巧）。")
+        lines.append("3. **【思路与笔迹共性误区】**：结合图片中的蓝→紫→红书写演变顺序、长停笔时间戳与反复擦除热区，指出我在哪一步看错条件、算错基准或时间分配失衡。")
+        lines.append("4. **【同题型复测建议】**：给出 1 句 28 字内防错口诀与推荐抽取的同题型复测关键词。")
         return lines.joined(separator: "\n")
     }
 
-    /// 构造「口述 / 文字解题思路路径 vs 实际蓝→红笔迹时间线」对照诊断 Prompt
+    /// 构造「题型优先 + 口述/文字解题思路路径 vs 实际蓝→红笔迹时间线（资料分析附完整材料）」对照诊断 Prompt
     public static func buildThinkingPathPrompt(
         userPath: String,
         digest: String,
         questionLabel: String,
         memoryContext: String,
-        summary: ExamAnalyticsSummary? = nil
+        summary: ExamAnalyticsSummary? = nil,
+        typeMasteryContext: String? = nil,
+        materialIncludedHint: String? = nil
     ) -> String {
         let cleanPath = userPath.trimmingCharacters(in: .whitespacesAndNewlines)
         let cleanDigest = digest.trimmingCharacters(in: .whitespacesAndNewlines)
         let cleanMemory = memoryContext.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanTypeCtx = (typeMasteryContext ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
 
         var lines: [String] = []
-        lines.append("请对我在《\(questionLabel)》上的**口述/文字解题思路路径**与**左侧题图及蓝→红时序手写笔迹**做精准对照诊断：")
+        lines.append("请以**行测母题题型**为核心，对我在《\(questionLabel)》上的**口述/文字解题思路路径**与**附带原题/完整材料图片及蓝→红时序手写笔迹**做精准题型诊断：")
+        if let hint = materialIncludedHint?.trimmingCharacters(in: .whitespacesAndNewlines), !hint.isEmpty {
+            lines.append("- 上下文说明：\(hint)")
+        }
         lines.append("")
         lines.append("### 一、我的自述解题思路路径")
         lines.append(cleanPath.isEmpty ? "（未单独输入补充思路，请主要依据笔迹演变顺序与擦除热区反推我的实际解题链路。）" : cleanPath)
@@ -599,17 +606,23 @@ public enum ExamAnalyticsEngine {
             }
         }
 
-        if !cleanMemory.isEmpty {
+        if !cleanTypeCtx.isEmpty || !cleanMemory.isEmpty {
             lines.append("")
-            lines.append("### 三、已加载的跨 AI 学习记忆")
-            lines.append(cleanMemory)
+            lines.append("### 三、分层跨 AI 题型记忆")
+            if !cleanTypeCtx.isEmpty {
+                lines.append(cleanTypeCtx)
+            }
+            if !cleanMemory.isEmpty {
+                lines.append(cleanMemory)
+            }
         }
 
         lines.append("")
-        lines.append("### 请严格按以下 3 点输出简明诊断结论")
-        lines.append("1. **思路与实际笔迹偏差对照**：对照「口述思路」与图中的蓝→紫→红先后笔迹及反复擦除点，指出哪一步想对却算错、哪里读题漏了条件、或哪里犹豫推翻了原本正确的方向。")
-        lines.append("2. **最短正确解题路径**：给出考场上步数最少、计算量最低的 2–3 步实战流程。")
-        lines.append("3. **一句话避坑规则**：提炼 1 条不超过 28 字、可直接记入跨 AI 长期记忆档案的防错口诀。")
+        lines.append("### 请严格按以下「题型优先」结构输出简明诊断结论")
+        lines.append("- **【核心题型】**：明确写出 `模块 · 细粒度题型`（例如 `资料分析 · 两期比重差`、`数量关系 · 工程问题`）。")
+        lines.append("- **【母题特征与通用解法】**：说明 **最短正确解题路径**（识别特征 + 考场最少步数速算口诀）。")
+        lines.append("- **【思路与笔迹共性误区】**：做 **思路与实际笔迹偏差对照**，指出哪一步想对却算错、漏看材料条件或被干扰项诱导。")
+        lines.append("- **【同题型复测建议】**：提炼 1 条不超过 28 字的 **一句话避坑规则**，并给出下一轮同题型复测检索关键词。")
         return lines.joined(separator: "\n")
     }
 }
