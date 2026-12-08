@@ -110,7 +110,7 @@ public enum MistakeBookPDFExporter {
                     }
 
                     // 题头徽标
-                    let headerStr = "第 \(idx + 1) 题 · \(item.questionLabel)  |  \(item.moduleTag)  |  \(item.stageBadgeText)  |  来源：\(item.paperTitle)"
+                    let headerStr = "[\(idx + 1)] \(item.questionLabel)  |  \(item.moduleTag)  |  \(item.stageBadgeText)  |  来源：\(item.paperTitle)"
                     let badgeRect = CGRect(x: marginX, y: cursorY, width: contentW, height: 22.0)
                     badgeBg.setFill()
                     UIBezierPath(roundedRect: badgeRect, cornerRadius: 5).fill()
