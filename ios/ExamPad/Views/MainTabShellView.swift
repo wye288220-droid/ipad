@@ -140,7 +140,8 @@ public struct MainTabShellView: View {
                     .font(.system(size: 13.5, weight: isSelected ? .semibold : .medium))
             }
             .foregroundColor(isSelected ? palette.activeFg : palette.textPrimary)
-            .frame(minWidth: 120, height: 42)
+            .frame(minWidth: 120)
+            .frame(height: 42)
             .padding(.horizontal, 16)
             .background(isSelected ? palette.activeBg : Color.clear)
             .cornerRadius(AppTheme.innerRadius)
