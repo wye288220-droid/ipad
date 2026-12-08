@@ -82,9 +82,77 @@ public enum MistakeBookPDFExporter {
             } else {
                 startBodyPage()
                 var cursorY: CGFloat = 86.0
+                var printedMaterials = Set<String>()
 
                 for (idx, item) in workItems.enumerated() {
                     let cached = loadedPaperCache[item.paperHash]
+
+                    // 资料分析错题：先完整嵌入上方材料文本与表格（同篇材料仅渲染一次，绝不再只切下方选项）
+                    let passageImg: UIImage? = {
+                        guard let pRect = item.passageRect, let pair = cached else { return nil }
+                        return PDFStripRenderer.renderRegion(
+                            document: pair.doc,
+                            slices: pair.slices,
+                            canvasRect: pRect.cgRect,
+                            scale: 2.0,
+                            theme: .light
+                        )
+                    }()
+                    let matText = (item.materialText ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                    let matFP: String? = {
+                        if let pRect = item.passageRect {
+                            return "rect:\(item.paperHash):\(Int(pRect.x)):\(Int(pRect.y)):\(Int(pRect.width)):\(Int(pRect.height))"
+                        }
+                        if !matText.isEmpty {
+                            return "text:\(matText.prefix(100))"
+                        }
+                        return nil
+                    }()
+
+                    if let fp = matFP, !printedMaterials.contains(fp), (passageImg != nil || !matText.isEmpty) {
+                        printedMaterials.insert(fp)
+                        let matBodyH: CGFloat = {
+                            if let pImg = passageImg, pImg.size.width > 0 {
+                                let r = pImg.size.height / pImg.size.width
+                                return min(230.0, max(120.0, (contentW - 16.0) * r))
+                            }
+                            return 110.0
+                        }()
+                        let matBlockH = 22.0 + matBodyH + 10.0
+                        if cursorY + matBlockH > a4PageSize.height - 24.0 {
+                            startBodyPage()
+                            cursorY = 86.0
+                        }
+                        let mBadge = CGRect(x: marginX, y: cursorY, width: contentW, height: 20.0)
+                        badgeBg.setFill()
+                        UIBezierPath(roundedRect: mBadge, cornerRadius: 5).fill()
+                        drawParagraph(
+                            "【\(item.moduleTag)完整材料】\(item.paperTitle)",
+                            in: mBadge.insetBy(dx: 8, dy: 3),
+                            font: UIFont.systemFont(ofSize: 10.0, weight: .bold),
+                            color: inkDark
+                        )
+                        cursorY += 22.0
+
+                        let mBox = CGRect(x: marginX, y: cursorY, width: contentW, height: matBodyH)
+                        UIColor.white.setFill()
+                        UIBezierPath(roundedRect: mBox, cornerRadius: 6).fill()
+                        borderLight.setStroke()
+                        let mBorder = UIBezierPath(roundedRect: mBox, cornerRadius: 6)
+                        mBorder.lineWidth = 0.8
+                        mBorder.stroke()
+                        if let pImg = passageImg {
+                            let inset = mBox.insetBy(dx: 6, dy: 4)
+                            let aspect = min(inset.width / max(1, pImg.size.width), inset.height / max(1, pImg.size.height))
+                            let dw = pImg.size.width * aspect
+                            let dh = pImg.size.height * aspect
+                            pImg.draw(in: CGRect(x: inset.minX + (inset.width - dw) / 2.0, y: inset.minY + (inset.height - dh) / 2.0, width: dw, height: dh))
+                        } else {
+                            drawParagraph(matText, in: mBox.insetBy(dx: 10, dy: 8), font: UIFont.systemFont(ofSize: 10.5), color: inkDark)
+                        }
+                        cursorY += matBodyH + 10.0
+                    }
+
                     let croppedImg: UIImage? = cached.flatMap { pair in
                         PDFStripRenderer.renderRegion(
                             document: pair.doc,

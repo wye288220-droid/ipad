@@ -7,6 +7,7 @@ public struct AIHubHomeView: View {
     @ObservedObject public var themeSettings: ThemeSettings
     @ObservedObject public var memoryStore: LearningMemoryStore
     @ObservedObject public var reportStore: AIReportStore
+    @ObservedObject public var typeMasteryStore: TypeMasteryStore
     @ObservedObject private var hubSync = HubSyncService.shared
 
     @State private var config: AIReviewConfig = AIReviewConfig.loadSaved()
@@ -17,17 +18,22 @@ public struct AIHubHomeView: View {
     @State private var customNotesDraft: String = ""
     @State private var memoryToast: String?
     @State private var hubToast: String?
+    @State private var qbStats: QuestionBankStatsResponse?
+    @State private var isCheckingQB: Bool = false
+    @State private var qbStatusMessage: String?
 
     public init(
         library: PaperLibrary,
         themeSettings: ThemeSettings,
         memoryStore: LearningMemoryStore,
-        reportStore: AIReportStore
+        reportStore: AIReportStore,
+        typeMasteryStore: TypeMasteryStore = TypeMasteryStore.shared
     ) {
         self.library = library
         self.themeSettings = themeSettings
         self.memoryStore = memoryStore
         self.reportStore = reportStore
+        self.typeMasteryStore = typeMasteryStore
     }
 
     private var palette: ThemePalette {
@@ -39,6 +45,7 @@ public struct AIHubHomeView: View {
             VStack(alignment: .leading, spacing: 10) {
                 headerRow
                 crossAssistantHubCard
+                typeMasteryAndQuestionBankCard
                 AIConfigEditorView(config: $config, palette: palette, sideBySideThreshold: 640)
 
                 ViewThatFits(in: .horizontal) {
@@ -67,6 +74,7 @@ public struct AIHubHomeView: View {
             pencilOnly = PencilOnlySettings.isEnabled()
             autoHubSync = HubSyncSettings.isAutoSyncEnabled()
             customNotesDraft = memoryStore.userCustomNotes
+            typeMasteryStore.reload()
         }
     }
 
@@ -256,7 +264,8 @@ public struct AIHubHomeView: View {
             let res = await hubSync.syncNow(
                 library: library,
                 memoryStore: memoryStore,
-                config: config
+                config: config,
+                typeMasteryStore: typeMasteryStore
             )
             switch res {
             case .success(let summaryText):
@@ -264,6 +273,121 @@ public struct AIHubHomeView: View {
             case .failure(let err):
                 hubToast = err.localizedDescription
             }
+        }
+    }
+
+    // MARK: - v1.7 题型攻克进度 & ERRRC/xingcezhenti 本地真题库状态
+    private var typeMasteryAndQuestionBankCard: some View {
+        let counts = typeMasteryStore.statusCounts()
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("题型攻克进度（待攻克 / 复测中 / 已掌握）与真题库状态")
+                        .font(.system(size: 13.5, weight: .semibold))
+                        .foregroundColor(palette.textPrimary)
+                    Text("待攻克 \(counts.unmastered) 项 · 复测中 \(counts.retesting) 项 · 已掌握 \(counts.mastered) 项 · 原位语音讨论 \(typeMasteryStore.voiceDiscussions.count) 条")
+                        .font(.system(size: 11))
+                        .monospacedDigit()
+                        .foregroundColor(palette.textSecondary)
+                }
+
+                Spacer()
+
+                Button {
+                    refreshQuestionBankStats()
+                } label: {
+                    Text(isCheckingQB ? "探测中..." : "探测本地 xingcezhenti 真题库")
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .foregroundColor(palette.textPrimary)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 6)
+                        .background(palette.muted)
+                        .cornerRadius(AppTheme.innerRadius)
+                        .overlay(RoundedRectangle(cornerRadius: AppTheme.innerRadius).stroke(palette.border, lineWidth: 1))
+                }
+                .buttonStyle(.plain)
+                .disabled(isCheckingQB)
+            }
+
+            if let qbStats {
+                let statusLine = qbStats.available
+                    ? "已挂载 ERRRC/xingcezhenti：\(qbStats.totalPapers) 份真题 · \(qbStats.totalQuestions) 题（支持按细粒度题型召回并附完整资料材料）"
+                    : "本地真题库尚未挂载：\(qbStats.setupHint ?? "在电脑克隆 https://github.com/ERRRC/xingcezhenti 至 D:\\xingcezhenti")"
+                Text(statusLine)
+                    .font(.system(size: 11))
+                    .foregroundColor(qbStats.available ? AppTheme.success : palette.textSecondary)
+            } else if let qbStatusMessage {
+                Text(qbStatusMessage)
+                    .font(.system(size: 11))
+                    .foregroundColor(palette.textSecondary)
+            } else {
+                Text("本地真题库：经 ExamPad Hub 对接 D:\\xingcezhenti（点击右上角「探测」查看可用题量；离线可用内置同题型演练题闭环）")
+                    .font(.system(size: 11))
+                    .foregroundColor(palette.textSecondary)
+            }
+
+            if !typeMasteryStore.records.isEmpty {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 250, maximum: 420), spacing: 8)], spacing: 8) {
+                    ForEach(typeMasteryStore.records.prefix(6)) { rec in
+                        let pillTint: Color = {
+                            switch rec.status {
+                            case .unmastered: return AppTheme.destructive
+                            case .retesting: return Color(hex: "#D97706")
+                            case .mastered: return AppTheme.success
+                            }
+                        }()
+                        VStack(alignment: .leading, spacing: 4) {
+                            HStack(spacing: 6) {
+                                Text(rec.status.label)
+                                    .font(.system(size: 10, weight: .bold))
+                                    .foregroundColor(.white)
+                                    .padding(.horizontal, 6)
+                                    .padding(.vertical, 2)
+                                    .background(pillTint)
+                                    .cornerRadius(4)
+                                Text("\(rec.module) · \(rec.questionType)")
+                                    .font(.system(size: 12, weight: .semibold))
+                                    .foregroundColor(palette.textPrimary)
+                                    .lineLimit(1)
+                                Spacer()
+                                Text("复测\(rec.retestRound)轮")
+                                    .font(.system(size: 10.5))
+                                    .monospacedDigit()
+                                    .foregroundColor(palette.textSecondary)
+                            }
+                            Text(rec.keyInsights.isEmpty ? "待继续通过语音复盘沉淀规律" : rec.keyInsights)
+                                .font(.system(size: 11))
+                                .foregroundColor(palette.textSecondary)
+                                .lineLimit(2)
+                        }
+                        .padding(8)
+                        .background(palette.muted)
+                        .cornerRadius(AppTheme.innerRadius)
+                        .overlay(RoundedRectangle(cornerRadius: AppTheme.innerRadius).stroke(palette.border, lineWidth: 0.8))
+                    }
+                }
+            }
+        }
+        .padding(11)
+        .background(palette.surface)
+        .cornerRadius(AppTheme.outerRadius)
+        .overlay(RoundedRectangle(cornerRadius: AppTheme.outerRadius).stroke(palette.border, lineWidth: 1))
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("type_mastery_hub_card")
+    }
+
+    private func refreshQuestionBankStats() {
+        isCheckingQB = true
+        qbStatusMessage = nil
+        let cfg = config
+        Task { @MainActor in
+            do {
+                let stats = try await QuestionBankClient().fetchStats(config: cfg)
+                qbStats = stats
+            } catch {
+                qbStatusMessage = "Hub 未连接：\(error.localizedDescription)"
+            }
+            isCheckingQB = false
         }
     }
 

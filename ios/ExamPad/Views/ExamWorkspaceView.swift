@@ -3,33 +3,6 @@ import UIKit
 import UniformTypeIdentifiers
 import PDFKit
 
-/// 二进制导出包装，用于原生 SwiftUI .fileExporter（避免 UIActivityViewController 在 iPad 无 sourceRect 崩溃）
-public struct BinaryExportDocument: FileDocument {
-    public static var readableContentTypes: [UTType] { [.zip, .plainText, .json, .data] }
-    public var data: Data
-
-    public init(data: Data = Data()) {
-        self.data = data
-    }
-
-    public init(configuration: ReadConfiguration) throws {
-        self.data = configuration.file.regularFileContents ?? Data()
-    }
-
-    public func fileWrapper(configuration: WriteConfiguration) throws -> FileWrapper {
-        FileWrapper(regularFileWithContents: data)
-    }
-}
-
-/// 瞬时按压样式（无默认延迟动画，保证 120Hz 笔触切换即点即切）
-private struct InstantDockButtonStyle: ButtonStyle {
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .scaleEffect(configuration.isPressed ? 0.96 : 1.0)
-            .opacity(configuration.isPressed ? 0.85 : 1.0)
-    }
-}
-
 /// 三段式工作区（顶栏 40pt*scale + 中间可分屏画布舞台 + 底部高热区笔具条，任何状态下 0pt 位移）
 public struct ExamWorkspaceView: View {
     private static let hapticGenerator = UIImpactFeedbackGenerator(style: .light)
@@ -41,6 +14,8 @@ public struct ExamWorkspaceView: View {
     @ObservedObject public var reportStore: AIReportStore
     @ObservedObject public var answerKeyStore: AnswerKeyStore
     @ObservedObject public var spacedReviewStore: SpacedReviewStore
+    @ObservedObject public var typeMasteryStore: TypeMasteryStore
+    @Binding public var practiceMetadata: ActivePracticeSessionMetadata
     public var launchBanner: String? = nil
     public var initialQuestionId: String? = nil
     public var openChatOnLaunch: Bool = false
@@ -53,7 +28,7 @@ public struct ExamWorkspaceView: View {
     @State private var boldColorHex: String = CanvasConstants.boldPaletteHex[0]
     @State private var pencilOnly: Bool = PencilOnlySettings.isEnabled()
     @State private var viewport: CanvasViewport = CanvasViewport()
-    @State private var fitTrigger: Int = 0
+    @State var fitTrigger: Int = 0
     @State private var zoomAdjustTrigger: Int = 0
     @State private var requestedZoom: Double = 1.0
 
@@ -62,13 +37,13 @@ public struct ExamWorkspaceView: View {
     @State private var floatCards: [PinnedFloatCard] = []
 
     @State private var showAIReviewOverlay: Bool = false
-    @State private var activeChatThreadId: String? = nil
+    @State var activeChatThreadId: String? = nil
     @State private var isSendingInlineChat: Bool = false
     @State private var inlineChatError: String? = nil
     @State private var inlineChatToast: String? = nil
     @State private var focusCanvasRect: CGRect? = nil
     @State private var focusTrigger: Int = 0
-    @State private var aiReviewConfig: AIReviewConfig = AIReviewConfig.loadSaved()
+    @State var aiReviewConfig: AIReviewConfig = AIReviewConfig.loadSaved()
 
     @State private var showTimerPopover: Bool = false
     @State private var showMorePopover: Bool = false
@@ -96,6 +71,15 @@ public struct ExamWorkspaceView: View {
     @State private var selectedModeDraft: ExamMode = .strictExam
     @State private var selectedMinutesDraft: Int = 120
 
+    // v1.7 画布内原位语音复盘与同题型复测状态
+    @StateObject var inlineVoiceRecognizer = VoiceSpeechRecognizer()
+    @State var isInlineVoiceComposerOpen: Bool = false
+    @State var inlineVoiceDraft: String = ""
+    @State var inlineVoiceCard: InlineVoiceCardModel? = nil
+    @State var isSendingInlineVoice: Bool = false
+    @State var inlineVoiceError: String? = nil
+    @State var isLoadingTypeRetest: Bool = false
+
     public init(
         store: SessionStore,
         library: PaperLibrary,
@@ -104,6 +88,8 @@ public struct ExamWorkspaceView: View {
         reportStore: AIReportStore,
         answerKeyStore: AnswerKeyStore? = nil,
         spacedReviewStore: SpacedReviewStore? = nil,
+        typeMasteryStore: TypeMasteryStore? = nil,
+        practiceMetadata: Binding<ActivePracticeSessionMetadata>? = nil,
         launchBanner: String? = nil,
         initialQuestionId: String? = nil,
         openChatOnLaunch: Bool = false,
@@ -117,6 +103,8 @@ public struct ExamWorkspaceView: View {
         self.reportStore = reportStore
         self.answerKeyStore = answerKeyStore ?? AnswerKeyStore()
         self.spacedReviewStore = spacedReviewStore ?? SpacedReviewStore()
+        self.typeMasteryStore = typeMasteryStore ?? TypeMasteryStore.shared
+        self._practiceMetadata = practiceMetadata ?? .constant(ActivePracticeSessionMetadata())
         self.launchBanner = launchBanner
         self.initialQuestionId = initialQuestionId
         self.openChatOnLaunch = openChatOnLaunch
@@ -274,16 +262,22 @@ public struct ExamWorkspaceView: View {
                 memoryStore: memoryStore,
                 answerKeyStore: answerKeyStore,
                 spacedReviewStore: spacedReviewStore,
+                typeMasteryStore: typeMasteryStore,
+                practiceMetadata: practiceMetadata,
                 palette: palette,
                 onStartVoiceReview: { item in
                     startVoiceReviewFromGrading(item)
+                },
+                onLaunchTypeRetest: { module, qType in
+                    launchTypeRetestIntoMainCanvas(module: module, questionType: qType)
                 },
                 onAfterEnqueue: {
                     HubSyncService.shared.triggerAutoSyncIfEnabled(
                         library: library,
                         memoryStore: memoryStore,
                         latestQuestionId: store.activeQuestionId,
-                        dueReviewCount: spacedReviewStore.dueItems().count
+                        dueReviewCount: spacedReviewStore.dueItems().count,
+                        typeMasteryStore: typeMasteryStore
                     )
                 }
             )
@@ -666,6 +660,25 @@ public struct ExamWorkspaceView: View {
                 .padding(.top, 10)
                 .allowsHitTesting(false)
                 .transition(.opacity)
+            }
+
+            if activeChatThreadId == nil {
+                InlineCanvasVoiceOverlay(
+                    speechRecognizer: inlineVoiceRecognizer,
+                    palette: palette,
+                    stageSize: stageSize,
+                    isComposerOpen: $isInlineVoiceComposerOpen,
+                    draftTranscript: $inlineVoiceDraft,
+                    card: $inlineVoiceCard,
+                    isSending: isSendingInlineVoice,
+                    isLoadingRetest: isLoadingTypeRetest,
+                    errorText: inlineVoiceError,
+                    onTapStartVoice: { startOrToggleInlineVoice() },
+                    onSendDiagnosis: { sendInlineVoiceDiagnosis() },
+                    onContinueFollowUp: { continueInlineVoiceFollowUp() },
+                    onExpandDrawer: { expandInlineVoiceCardIntoDrawer() },
+                    onLaunchTypeRetest: { mod, qType in launchTypeRetestIntoMainCanvas(module: mod, questionType: qType) }
+                )
             }
         }
     }
@@ -1232,6 +1245,11 @@ public struct ExamWorkspaceView: View {
         if store.loadedPDF != nil {
             fitTrigger += 1
             applyDeepLinkLaunchOptionsIfNeeded()
+            if ProcessInfo.processInfo.arguments.contains("-UITestV17SeedDemo"),
+               inlineVoiceCard == nil,
+               practiceMetadata.context == .regularPaper {
+                seedInlineVoiceCardForUITestIfNeeded()
+            }
             return
         }
 
@@ -1406,7 +1424,7 @@ public struct ExamWorkspaceView: View {
         fitTrigger += 1
     }
 
-    private func saveCurrentSessionToLibrary() {
+    func saveCurrentSessionToLibrary() {
         guard store.startTs != nil else { return }
         try? library.saveSessionSnapshot(store.makeSnapshot())
     }
@@ -1510,7 +1528,7 @@ public struct ExamWorkspaceView: View {
         }
     }
 
-    private func flashStatus(_ text: String, durationSeconds: Double = 2.2) {
+    func flashStatus(_ text: String, durationSeconds: Double = 2.2) {
         statusText = text
         withAnimation(.easeInOut(duration: 0.2)) {
             showStatusPill = true
@@ -1555,7 +1573,7 @@ public struct ExamWorkspaceView: View {
         }
     }
 
-    private func focusThread(_ thread: QuestionChatThread) {
+    func focusThread(_ thread: QuestionChatThread) {
         inlineChatError = nil
         inlineChatToast = nil
         focusCanvasRect = thread.canvasRect.cgRect
@@ -1746,6 +1764,8 @@ public struct ExamWorkspaceView: View {
         }
     }
 
+    // v1.7 内联语音复盘与同题型复测扩展见 ExamWorkspaceView+V17.swift
+
     private func saveThreadToMemory(_ thread: QuestionChatThread) {
         let lastAssistant = thread.messages.last(where: { $0.role == .assistant })?.content
             ?? thread.messages.last?.content
@@ -1804,299 +1824,5 @@ public struct ExamWorkspaceView: View {
         )
     }
 
-    private func seedDemoMemoryIfUITesting(loaded: LoadedPDFPaper) {
-        guard ProcessInfo.processInfo.arguments.contains("-UITestV13SeedDemo") else { return }
-        if memoryStore.ledger.isEmpty {
-            try? memoryStore.saveUserCustomNotes("1. 资料分析比重差先看方向再算数值，首位接近才精算。\n2. 工程问题优先设工作总量为最小公倍数，少列复杂分数。")
-            try? memoryStore.addLedgerEntry(MistakeLedgerEntry(
-                paperHash: loaded.paperHash,
-                paperTitle: loaded.paperTitle,
-                questionLabel: "第 1 题（高技术比重差）",
-                moduleTag: "资料分析",
-                errorTags: ["方向看反", "估算过粗"],
-                durationSec: 68,
-                pauseCount: 1,
-                eraseCount: 2,
-                summary: "两期比重差把上年 15.7% 与 2025 年 16.4% 方向弄反（2024 vs 2025）。",
-                takeaway: "审题先圈「与…相比」，2024 相对 2025 为下降 0.7 个百分点（选 B）。"
-            ))
-            try? memoryStore.addLedgerEntry(MistakeLedgerEntry(
-                paperHash: loaded.paperHash,
-                paperTitle: loaded.paperTitle,
-                questionLabel: "第 2 题（基期与增长率估算）",
-                moduleTag: "资料分析",
-                errorTags: ["估算截位偏大"],
-                durationSec: 52,
-                pauseCount: 0,
-                eraseCount: 1,
-                summary: "16.84 × (1 + 11.2%) 错按 16.84 × 1.15 心算导致落入 19.4。",
-                takeaway: "11.2% 拆为 10% + 1.2%，16.84 + 1.68 + 0.20 = 18.72，秒选 B。"
-            ))
-        }
-        if memoryStore.threadsForPaper(paperHash: loaded.paperHash).isEmpty {
-            let s0 = loaded.slices.first
-            let baseTop = (s0?.canvasCGRect.minY ?? 40.0) - (s0?.trimTop ?? 14.0)
-            let demoRect = CGRect(x: 616, y: baseTop + 487, width: 762, height: 200)
-            let t = memoryStore.createOrFocusThread(
-                paperHash: loaded.paperHash,
-                paperTitle: loaded.paperTitle,
-                questionLabel: "第 1 题 · 比重差",
-                canvasRect: demoRect
-            )
-            _ = try? memoryStore.appendTurn(
-                threadId: t.id,
-                role: .user,
-                content: "这道题我反复涂改了两次，为什么总是把上升/下降选反？",
-                channelLabel: "CLI 网关",
-                modelLabel: "codex"
-            )
-            _ = try? memoryStore.appendTurn(
-                threadId: t.id,
-                role: .assistant,
-                content: "从你的蓝→红时序笔迹看，你最先算出 16.4 - 15.7 = 0.7 是完全正确的；但在框选选项时没有标注「2024 年比 2025 年」的时间基准，导致把上升/下降方向写反。\n\n快速防错法：在题干年份下画箭头 `24 → 25 (+0.7%)`，题问 2024 相对 2025 则逆箭头即 **下降 0.7 个百分点（B）**。",
-                channelLabel: "CLI 网关",
-                modelLabel: "codex"
-            )
-            let secondRect = CGRect(x: 616, y: baseTop + 686, width: 762, height: 198)
-            _ = memoryStore.createOrFocusThread(
-                paperHash: loaded.paperHash,
-                paperTitle: loaded.paperTitle,
-                questionLabel: "第 2 题 · 增长率估算",
-                canvasRect: secondRect,
-                initialMessage: ChatTurn(
-                    role: .assistant,
-                    content: "推荐拆分口算：16.84 × 1.112 = 16.84 + 1.684 + 0.202 ≈ 18.73，直接锁定 B。",
-                    channelLabel: "API 直连",
-                    modelLabel: "gemini-2.5-flash"
-                )
-            )
-        }
-        if store.events.isEmpty {
-            // 演示画布演算笔迹：圈出 16.4%、手写算式与勾选 B 选项
-            _ = store.addStroke(
-                samples: [
-                    StrokeSample(ts: 1_000, x: 1125, y: 558),
-                    StrokeSample(ts: 1_060, x: 1185, y: 558),
-                    StrokeSample(ts: 1_120, x: 1210, y: 576),
-                    StrokeSample(ts: 1_180, x: 1140, y: 580)
-                ],
-                style: PenSlot.bold.defaultStyle(boldColorHex: "#1d4ed8")
-            )
-            _ = store.addStroke(
-                samples: [
-                    StrokeSample(ts: 2_000, x: 1140, y: 632),
-                    StrokeSample(ts: 2_050, x: 1180, y: 632),
-                    StrokeSample(ts: 2_100, x: 1235, y: 632)
-                ],
-                style: PenSlot.fine.defaultStyle()
-            )
-            _ = store.addStroke(
-                samples: [
-                    StrokeSample(ts: 3_000, x: 668, y: 636),
-                    StrokeSample(ts: 3_060, x: 676, y: 648),
-                    StrokeSample(ts: 3_120, x: 696, y: 626)
-                ],
-                style: PenSlot.bold.defaultStyle(boldColorHex: "#dc2626")
-            )
-        }
-    }
-}
-
-// MARK: - 可选答题卡弹窗（默认关闭，支持 1–135 扩展与回退）
-private struct OptionalAnswerCardSheet: View {
-    @ObservedObject var store: SessionStore
-    let palette: ThemePalette
-    let onSelectQuestion: (String) -> Void
-    @Environment(\.dismiss) private var dismiss
-
-    var body: some View {
-        NavigationStack {
-            VStack(spacing: 12) {
-                HStack(spacing: 8) {
-                    Text("当前：\(store.activeQuestionId.uppercased())")
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundColor(palette.textPrimary)
-                    Spacer()
-                    ForEach(AnswerOption.allCases, id: \.self) { opt in
-                        let selected = store.state.answers[store.activeQuestionId] == opt
-                        Button(opt.rawValue) {
-                            _ = store.selectAnswer(opt)
-                        }
-                        .font(.system(size: 12, weight: .semibold))
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 6)
-                        .foregroundColor(selected ? palette.activeFg : palette.textPrimary)
-                        .background(selected ? palette.activeBg : palette.muted)
-                        .cornerRadius(AppTheme.innerRadius)
-                    }
-                }
-                .padding(.horizontal)
-
-                ScrollView {
-                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 5), spacing: 8) {
-                        ForEach(store.questionIds, id: \.self) { qid in
-                            let isCur = store.activeQuestionId == qid
-                            let ans = store.state.answers[qid]
-                            Button {
-                                onSelectQuestion(qid)
-                            } label: {
-                                VStack(spacing: 2) {
-                                    Text(qid.replacingOccurrences(of: "q", with: ""))
-                                        .font(.system(size: 12, weight: .semibold))
-                                        .monospacedDigit()
-                                    Text(ans?.rawValue ?? "—")
-                                        .font(.system(size: 10))
-                                }
-                                .frame(maxWidth: .infinity)
-                                .padding(.vertical, 6)
-                                .foregroundColor(isCur ? palette.activeFg : palette.textPrimary)
-                                .background(isCur ? palette.activeBg : (ans != nil ? palette.muted : palette.surface))
-                                .cornerRadius(AppTheme.innerRadius)
-                                .overlay(RoundedRectangle(cornerRadius: AppTheme.innerRadius).stroke(palette.border, lineWidth: 1))
-                            }
-                            .buttonStyle(.plain)
-                        }
-                    }
-                    .padding(.horizontal)
-                }
-
-                HStack {
-                    Button("扩展至 135 题") {
-                        store.ensureQuestionCount(atLeast: 135)
-                    }
-                    .buttonStyle(.bordered)
-
-                    Spacer()
-
-                    Button("长按回退当前题记录") {
-                        _ = store.switchToQuestion(store.activeQuestionId, isRollback: true)
-                    }
-                    .buttonStyle(.bordered)
-                }
-                .padding()
-            }
-            .navigationTitle("可选答题卡与题号导航")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("关闭") { dismiss() }
-                }
-            }
-        }
-    }
-}
-
-// MARK: - 本地试卷库与历史场次弹窗
-private struct PaperLibrarySheet: View {
-    @ObservedObject var library: PaperLibrary
-    let currentSessionId: String
-    let onLoadPaper: (PaperRecord) -> Void
-    let onResumeSession: (SessionSummary) -> Void
-    let onExportSessionZip: (SessionSummary) -> Void
-    let onExportBackup: () -> Void
-    let onImportBackup: () -> Void
-
-    @State private var confirmDeletePaper: PaperRecord?
-    @State private var confirmDeleteSession: SessionSummary?
-    @Environment(\.dismiss) private var dismiss
-
-    var body: some View {
-        NavigationStack {
-            List {
-                Section("本地试卷库（SHA-256 指纹去重）") {
-                    if library.papers.isEmpty {
-                        Text("暂无已保存 PDF 试卷")
-                            .foregroundColor(AppTheme.textSecondary)
-                    } else {
-                        ForEach(library.papers) { paper in
-                            HStack {
-                                VStack(alignment: .leading, spacing: 3) {
-                                    Text(paper.paperTitle)
-                                        .font(.system(size: 14, weight: .semibold))
-                                    Text("\(paper.pageCount) 页 · \(ByteCountFormatter.string(fromByteCount: Int64(paper.byteLength), countStyle: .file))")
-                                        .font(.system(size: 11.5))
-                                        .foregroundColor(AppTheme.textSecondary)
-                                }
-                                Spacer()
-                                Button("开卷") { onLoadPaper(paper) }
-                                    .buttonStyle(.bordered)
-                                Button(role: .destructive) {
-                                    confirmDeletePaper = paper
-                                } label: {
-                                    Image(systemName: "trash")
-                                }
-                                .buttonStyle(.borderless)
-                            }
-                        }
-                    }
-                }
-
-                Section("历史做题场次") {
-                    if library.sessions.isEmpty {
-                        Text("暂无历史场次记录")
-                            .foregroundColor(AppTheme.textSecondary)
-                    } else {
-                        ForEach(library.sessions) { item in
-                            HStack {
-                                VStack(alignment: .leading, spacing: 3) {
-                                    Text(item.paperTitle ?? item.sessionId)
-                                        .font(.system(size: 13.5, weight: .semibold))
-                                    Text("\(item.mode.label) · \(item.status) · \(item.eventCount) 事件")
-                                        .font(.system(size: 11.5))
-                                        .foregroundColor(AppTheme.textSecondary)
-                                }
-                                Spacer()
-                                if item.sessionId != currentSessionId {
-                                    Button("续做") { onResumeSession(item) }
-                                        .buttonStyle(.bordered)
-                                }
-                                Button("ZIP") { onExportSessionZip(item) }
-                                    .buttonStyle(.bordered)
-                                Button(role: .destructive) {
-                                    confirmDeleteSession = item
-                                } label: {
-                                    Image(systemName: "trash")
-                                }
-                                .buttonStyle(.borderless)
-                            }
-                        }
-                    }
-                }
-
-                Section("本机离线备份与迁移") {
-                    Button("导出完整备份 (.json)", action: onExportBackup)
-                    Button("从备份文件恢复 (.json)", action: onImportBackup)
-                }
-            }
-            .navigationTitle("本地试卷库与场次")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("关闭") { dismiss() }
-                }
-            }
-            .alert("确认删除试卷？", isPresented: .constant(confirmDeletePaper != nil)) {
-                Button("取消", role: .cancel) { confirmDeletePaper = nil }
-                Button("删除", role: .destructive) {
-                    if let p = confirmDeletePaper {
-                        try? library.deletePaper(paperHash: p.paperHash)
-                    }
-                    confirmDeletePaper = nil
-                }
-            } message: {
-                Text(confirmDeletePaper?.paperTitle ?? "")
-            }
-            .alert("确认删除场次记录？", isPresented: .constant(confirmDeleteSession != nil)) {
-                Button("取消", role: .cancel) { confirmDeleteSession = nil }
-                Button("删除", role: .destructive) {
-                    if let s = confirmDeleteSession {
-                        try? library.deleteSession(sessionId: s.sessionId)
-                    }
-                    confirmDeleteSession = nil
-                }
-            } message: {
-                Text(confirmDeleteSession?.sessionId ?? "")
-            }
-        }
-    }
+    // UI 测试种子数据见 ExamWorkspaceView+V17.swift
 }

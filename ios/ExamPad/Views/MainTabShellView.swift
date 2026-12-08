@@ -33,6 +33,7 @@ public struct MainTabShellView: View {
     @ObservedObject public var reportStore: AIReportStore
     @ObservedObject public var answerKeyStore: AnswerKeyStore
     @ObservedObject public var spacedReviewStore: SpacedReviewStore
+    @ObservedObject public var typeMasteryStore: TypeMasteryStore
     @ObservedObject private var deepLinkState = DeepLinkState.shared
 
     @State private var selectedTab: MainShellTab = .papers
@@ -40,6 +41,7 @@ public struct MainTabShellView: View {
     @State private var workspaceLaunchBanner: String? = nil
     @State private var workspaceInitialQuestionId: String? = nil
     @State private var workspaceOpenChatOnLaunch: Bool = false
+    @State private var workspacePracticeMetadata: ActivePracticeSessionMetadata = ActivePracticeSessionMetadata()
 
     public init(
         store: SessionStore,
@@ -48,7 +50,8 @@ public struct MainTabShellView: View {
         memoryStore: LearningMemoryStore,
         reportStore: AIReportStore,
         answerKeyStore: AnswerKeyStore? = nil,
-        spacedReviewStore: SpacedReviewStore? = nil
+        spacedReviewStore: SpacedReviewStore? = nil,
+        typeMasteryStore: TypeMasteryStore? = nil
     ) {
         self.store = store
         self.library = library
@@ -57,6 +60,7 @@ public struct MainTabShellView: View {
         self.reportStore = reportStore
         self.answerKeyStore = answerKeyStore ?? AnswerKeyStore()
         self.spacedReviewStore = spacedReviewStore ?? SpacedReviewStore()
+        self.typeMasteryStore = typeMasteryStore ?? TypeMasteryStore.shared
     }
 
     private var palette: ThemePalette {
@@ -74,6 +78,8 @@ public struct MainTabShellView: View {
                     reportStore: reportStore,
                     answerKeyStore: answerKeyStore,
                     spacedReviewStore: spacedReviewStore,
+                    typeMasteryStore: typeMasteryStore,
+                    practiceMetadata: $workspacePracticeMetadata,
                     launchBanner: workspaceLaunchBanner,
                     initialQuestionId: workspaceInitialQuestionId,
                     openChatOnLaunch: workspaceOpenChatOnLaunch,
@@ -104,6 +110,9 @@ public struct MainTabShellView: View {
                                 },
                                 onLoadBuiltInMockPaper: {
                                     openBuiltInMockPaperInWorkspace()
+                                },
+                                onLaunchSpacedRedo: { dueItems in
+                                    launchSpacedRedoInMainWorkspace(items: dueItems)
                                 }
                             )
                         case .dashboard:
@@ -117,7 +126,8 @@ public struct MainTabShellView: View {
                                 library: library,
                                 themeSettings: themeSettings,
                                 memoryStore: memoryStore,
-                                reportStore: reportStore
+                                reportStore: reportStore,
+                                typeMasteryStore: typeMasteryStore
                             )
                         }
                     }
@@ -135,7 +145,8 @@ public struct MainTabShellView: View {
                 memoryStore: memoryStore,
                 themeSettings: themeSettings,
                 answerKeyStore: answerKeyStore,
-                spacedReviewStore: spacedReviewStore
+                spacedReviewStore: spacedReviewStore,
+                typeMasteryStore: typeMasteryStore
             )
             consumePendingDeepLinkIfNeeded()
         }
@@ -270,6 +281,8 @@ public struct MainTabShellView: View {
             try? library.saveSessionSnapshot(store.makeSnapshot())
         }
 
+        workspacePracticeMetadata = ActivePracticeSessionMetadata(context: .regularPaper)
+
         if !forceNewSession,
            let latestSummary = library.sessions
             .filter({ $0.paperHash == record.paperHash || $0.paperTitle == record.paperTitle })
@@ -300,7 +313,59 @@ public struct MainTabShellView: View {
             openPaperInWorkspace(record: res.record, forceNewSession: false)
             return
         }
+        try? store.persistence.clearSnapshot()
+        workspacePracticeMetadata = ActivePracticeSessionMetadata(context: .regularPaper)
         store.startFreshPaperSession(mode: .strictExam, timeLimitMs: 120 * 60 * 1000, loaded: loaded)
+        withAnimation(.easeInOut(duration: 0.22)) {
+            isWorkspacePresented = true
+        }
+    }
+
+    private func launchSpacedRedoInMainWorkspace(items: [SpacedReviewItem]) {
+        let assembled = PracticePDFAssembler.assembleFromSpacedReview(
+            items: items,
+            library: library,
+            title: "到期错题空白二刷卷（含完整材料）"
+        )
+        guard let loaded = PDFStripRenderer.loadPaper(
+            pdfData: assembled.pdfData,
+            title: assembled.title,
+            seamless: true
+        ) else { return }
+
+        if store.startTs != nil {
+            store.flush(force: true)
+            try? library.saveSessionSnapshot(store.makeSnapshot())
+        }
+
+        workspacePracticeMetadata = ActivePracticeSessionMetadata(context: .regularPaper)
+        _ = try? library.importPaper(pdfData: assembled.pdfData, title: assembled.title, pageCount: assembled.pageCount)
+        if !assembled.answerKey.isEmpty {
+            try? answerKeyStore.save(
+                paperHash: loaded.paperHash,
+                paperTitle: assembled.title,
+                answers: assembled.answerKey,
+                sourceHint: "二刷拼卷自动挂载"
+            )
+        }
+
+        try? store.persistence.clearSnapshot()
+        workspaceLaunchBanner = "已无缝重拼 \(items.count) 题（含资料分析完整材料），直接在主画布钢笔演算并交卷判分"
+        workspaceInitialQuestionId = nil
+        workspaceOpenChatOnLaunch = false
+        workspacePracticeMetadata = ActivePracticeSessionMetadata(
+            context: .spacedRedo(itemIds: items.map(\.id), title: assembled.title),
+            questionTypesByQid: assembled.questionTypesByQid,
+            moduleByQid: assembled.moduleByQid,
+            bankQidsByQid: [:],
+            spacedItemIdsByQid: assembled.spacedItemIdsByQid
+        )
+        store.startFreshPaperSession(
+            mode: .practice,
+            timeLimitMs: nil,
+            loaded: loaded,
+            questionIds: assembled.questionIds
+        )
         withAnimation(.easeInOut(duration: 0.22)) {
             isWorkspacePresented = true
         }

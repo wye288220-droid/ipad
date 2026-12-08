@@ -44,6 +44,7 @@ public struct QuestionGradeItem: Equatable, Identifiable, Sendable {
     public let eraseCount: Int
     public let longPauseCount: Int
     public let canvasRect: CodableRect
+    public let passageRect: CodableRect?
 
     public var id: String { questionId }
 }
@@ -168,6 +169,12 @@ public enum GradingEngine {
                 slices: slices
             )
             let moduleTag = inferModuleTag(paperTitle: paperTitle, questionNumber: qNum)
+            let pRect = resolvePassageCanvasRect(
+                questionNumber: qNum,
+                moduleTag: moduleTag,
+                questionRect: rect,
+                slices: slices
+            )
             let label = "第 \(qNum) 题"
 
             items.append(QuestionGradeItem(
@@ -181,7 +188,8 @@ public enum GradingEngine {
                 durationSec: durSec,
                 eraseCount: erases,
                 longPauseCount: pauses,
-                canvasRect: CodableRect(rect)
+                canvasRect: CodableRect(rect),
+                passageRect: pRect.map { CodableRect($0) }
             ))
         }
 
@@ -274,5 +282,44 @@ public enum GradingEngine {
             return strokeBox.insetBy(dx: -40, dy: -40)
         }
         return CGRect(x: 616, y: 480, width: 762, height: 210)
+    }
+
+    /// 资料分析题目自动绑定上方完整材料区（含文字段落与统计表）
+    public static func resolvePassageCanvasRect(
+        questionNumber: Int,
+        moduleTag: String,
+        questionRect: CGRect,
+        slices: [PDFPageSlice]
+    ) -> CGRect? {
+        guard moduleTag.contains("资料"), let first = slices.first else {
+            return nil
+        }
+        let s0Top = first.canvasCGRect.minY - CGFloat(first.trimTop)
+        let leftX = first.canvasCGRect.minX + 42
+        let blockW = max(320, first.canvasCGRect.width - 84)
+
+        // 若题目就在第 1 页且上方留有材料区域，直接截取上方材料文字+表格
+        if questionRect.minY <= first.canvasCGRect.maxY + 40 {
+            let matTop = s0Top + 112
+            let availableH = questionRect.minY - matTop - 10
+            if availableH >= 120 {
+                return CGRect(x: leftX, y: matTop, width: blockW, height: min(350, availableH))
+            }
+        }
+
+        // 若为跨页材料题（例如第 3 题延续第 1 页资料分析材料），绑定所在页上方或第 1 页材料区
+        if let ownerSlice = slices.first(where: { $0.canvasCGRect.intersects(questionRect) }),
+           ownerSlice.block.pageIndex > 1 {
+            let ownerTop = ownerSlice.canvasCGRect.minY - CGFloat(ownerSlice.trimTop)
+            let spaceAbove = questionRect.minY - (ownerTop + 110)
+            if spaceAbove >= 180 {
+                return CGRect(x: leftX, y: ownerTop + 110, width: blockW, height: min(350, spaceAbove - 10))
+            }
+        }
+
+        if questionNumber <= 4 {
+            return CGRect(x: leftX, y: s0Top + 112, width: blockW, height: 344)
+        }
+        return nil
     }
 }

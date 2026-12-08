@@ -168,9 +168,10 @@ final class AIReviewTests: XCTestCase {
         XCTAssertEqual(full.eraseHotspots.first?.count, 2)
         XCTAssertEqual(full.answerRevisions.count, 2)
         XCTAssertEqual(full.finalAnswers["q001"], .B)
-        XCTAssertTrue(full.prompt.contains("卡点还原"))
-        XCTAssertTrue(full.prompt.contains("错因归类"))
-        XCTAssertTrue(full.prompt.contains("提速建议"))
+        XCTAssertTrue(full.prompt.contains("核心题型"))
+        XCTAssertTrue(full.prompt.contains("母题特征与通用解法"))
+        XCTAssertTrue(full.prompt.contains("思路与笔迹共性误区"))
+        XCTAssertTrue(full.prompt.contains("同题型复测建议"))
 
         // 单题范围聚焦验证
         let q1Only = ExamAnalyticsEngine.analyze(

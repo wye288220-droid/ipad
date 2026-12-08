@@ -174,12 +174,18 @@ public struct GradingSheetView: View {
     @ObservedObject public var memoryStore: LearningMemoryStore
     @ObservedObject public var answerKeyStore: AnswerKeyStore
     @ObservedObject public var spacedReviewStore: SpacedReviewStore
+    @ObservedObject public var typeMasteryStore: TypeMasteryStore
+    public let practiceMetadata: ActivePracticeSessionMetadata
     public let palette: ThemePalette
     public let onStartVoiceReview: (_ item: QuestionGradeItem) -> Void
+    public let onLaunchTypeRetest: ((_ module: String, _ questionType: String) -> Void)?
     public let onAfterEnqueue: () -> Void
 
     @State private var quickAnswerInput: String = ""
     @State private var enqueueBanner: String?
+    @State private var evaluatedTypeRecord: TypeMasteryRecord?
+    @State private var spacedSyncBanner: String?
+    @State private var didApplyPracticeOutcome: Bool = false
     @Environment(\.dismiss) private var dismiss
 
     public init(
@@ -188,8 +194,11 @@ public struct GradingSheetView: View {
         memoryStore: LearningMemoryStore,
         answerKeyStore: AnswerKeyStore,
         spacedReviewStore: SpacedReviewStore,
+        typeMasteryStore: TypeMasteryStore = TypeMasteryStore.shared,
+        practiceMetadata: ActivePracticeSessionMetadata = ActivePracticeSessionMetadata(),
         palette: ThemePalette,
         onStartVoiceReview: @escaping (_ item: QuestionGradeItem) -> Void,
+        onLaunchTypeRetest: ((_ module: String, _ questionType: String) -> Void)? = nil,
         onAfterEnqueue: @escaping () -> Void = {}
     ) {
         self.store = store
@@ -197,8 +206,11 @@ public struct GradingSheetView: View {
         self.memoryStore = memoryStore
         self.answerKeyStore = answerKeyStore
         self.spacedReviewStore = spacedReviewStore
+        self.typeMasteryStore = typeMasteryStore
+        self.practiceMetadata = practiceMetadata
         self.palette = palette
         self.onStartVoiceReview = onStartVoiceReview
+        self.onLaunchTypeRetest = onLaunchTypeRetest
         self.onAfterEnqueue = onAfterEnqueue
     }
 
@@ -241,6 +253,22 @@ public struct GradingSheetView: View {
                 VStack(alignment: .leading, spacing: 14) {
                     if let report = currentReport {
                         reportHeaderKPIs(report)
+
+                        if let masteryRec = evaluatedTypeRecord {
+                            typeRetestMasteryCard(masteryRec, report: report)
+                        }
+
+                        if let spacedSyncBanner {
+                            Text(spacedSyncBanner)
+                                .font(.system(size: 12.5, weight: .medium))
+                                .foregroundColor(palette.activeFg)
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 8)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .background(palette.activeBg)
+                                .cornerRadius(AppTheme.innerRadius)
+                        }
+
                         enqueueActionBar(report)
 
                         if let enqueueBanner {
@@ -269,6 +297,9 @@ public struct GradingSheetView: View {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("完成") { dismiss() }
                 }
+            }
+            .onAppear {
+                applyPracticeContextOutcomesIfNeeded()
             }
         }
     }
@@ -430,6 +461,30 @@ public struct GradingSheetView: View {
 
             Spacer()
 
+            if let onLaunchTypeRetest {
+                Button {
+                    let qType = practiceMetadata.questionTypesByQid[item.questionId]
+                        ?? TypeMasteryStore.parseStructuredDiagnosis("", fallbackModule: item.moduleTag, questionLabel: item.questionLabel).questionType
+                    dismiss()
+                    onLaunchTypeRetest(item.moduleTag, qType)
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "arrow.triangle.2.circlepath")
+                        Text("同题型复测")
+                            .fontWeight(.semibold)
+                    }
+                    .font(.system(size: 11.5))
+                    .foregroundColor(palette.textPrimary)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 7)
+                    .background(palette.muted)
+                    .cornerRadius(AppTheme.innerRadius)
+                    .overlay(RoundedRectangle(cornerRadius: AppTheme.innerRadius).stroke(palette.border, lineWidth: 1))
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("retest_from_grade_\(item.questionId)")
+            }
+
             Button {
                 dismiss()
                 onStartVoiceReview(item)
@@ -545,5 +600,121 @@ public struct GradingSheetView: View {
         .background(palette.surface)
         .cornerRadius(AppTheme.outerRadius)
         .overlay(RoundedRectangle(cornerRadius: AppTheme.outerRadius).stroke(palette.border, lineWidth: 1))
+    }
+
+    // MARK: - v1.7 同题型复测 & 二刷闭环评估
+
+    private func typeRetestMasteryCard(_ rec: TypeMasteryRecord, report: SessionGradingReport) -> some View {
+        let isMastered = rec.status == .mastered
+        let statusTint: Color = isMastered ? AppTheme.success : Color(hex: "#D97706")
+
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
+                Text(rec.status.label)
+                    .font(.system(size: 11.5, weight: .bold))
+                    .foregroundColor(.white)
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 4)
+                    .background(statusTint)
+                    .cornerRadius(5)
+
+                Text("同题型攻克评估：\(rec.module) · \(rec.questionType)")
+                    .font(.system(size: 14, weight: .bold))
+                    .foregroundColor(palette.textPrimary)
+
+                Spacer()
+
+                Text("第 \(rec.retestRound) 轮复测 · 已去重 \(rec.usedBankQids.count) 题")
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .monospacedDigit()
+                    .foregroundColor(palette.textSecondary)
+            }
+
+            Text(
+                isMastered
+                    ? "本轮复测全对（\(report.correctCount)/\(report.totalQuestions)）且无长停笔卡壳，系统已自动晋级为「已理解攻克（mastered）」并写入跨 AI 学习记忆档案。"
+                    : "本轮尚有错题或卡壳（稳对 \(report.correctCount)/\(report.totalQuestions)），题型维持「复测中」。建议继续针对错题做 AI 题型深挖，并立即抽取下一批未刷新题巩固。"
+            )
+            .font(.system(size: 12.5))
+            .foregroundColor(palette.textPrimary)
+
+            if !rec.keyInsights.isEmpty {
+                Text("跨 AI 核心要点：\(rec.keyInsights)")
+                    .font(.system(size: 11.5))
+                    .foregroundColor(palette.textSecondary)
+                    .lineLimit(2)
+            }
+
+            if !isMastered, let onLaunchTypeRetest {
+                HStack {
+                    Spacer()
+                    Button {
+                        dismiss()
+                        onLaunchTypeRetest(rec.module, rec.questionType)
+                    } label: {
+                        HStack(spacing: 5) {
+                            Image(systemName: "arrow.triangle.2.circlepath")
+                            Text("继续下一轮同题型新题复测（跳过已刷题）")
+                                .fontWeight(.semibold)
+                        }
+                        .font(.system(size: 12))
+                        .foregroundColor(palette.activeFg)
+                        .padding(.horizontal, 13)
+                        .padding(.vertical, 8)
+                        .background(palette.activeBg)
+                        .cornerRadius(AppTheme.innerRadius)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("next_round_type_retest_btn")
+                }
+            }
+        }
+        .padding(14)
+        .background(statusTint.opacity(0.08))
+        .cornerRadius(AppTheme.outerRadius)
+        .overlay(RoundedRectangle(cornerRadius: AppTheme.outerRadius).stroke(statusTint.opacity(0.45), lineWidth: 1.2))
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("type_retest_mastery_card")
+    }
+
+    private func applyPracticeContextOutcomesIfNeeded() {
+        guard !didApplyPracticeOutcome, let report = currentReport else { return }
+        didApplyPracticeOutcome = true
+
+        switch practiceMetadata.context {
+        case .regularPaper:
+            if ProcessInfo.processInfo.arguments.contains("-UITestV17SeedDemo"),
+               let existing = typeMasteryStore.records.first(where: { $0.questionType == "两期比重差" || $0.status == .retesting }) {
+                evaluatedTypeRecord = existing
+            }
+        case .spacedRedo:
+            var advanced = 0
+            var resetCount = 0
+            for item in report.items {
+                if let spacedId = practiceMetadata.spacedItemIdsByQid[item.questionId] {
+                    let ok = (item.status == .correct)
+                    if ok { advanced += 1 } else { resetCount += 1 }
+                    _ = try? spacedReviewStore.recordOutcome(itemId: spacedId, mastered: ok)
+                }
+            }
+            if advanced + resetCount > 0 {
+                spacedSyncBanner = "已自动回写 1/3/7 天二刷进度：\(advanced) 题进阶巩固，\(resetCount) 题重置为明日再刷。"
+                onAfterEnqueue()
+            }
+        case .typeRetest(let mod, let qType, let bankQids):
+            let stuckOrError = report.wrongCount + report.unansweredCount + report.slowCorrectCount
+            if let updated = try? typeMasteryStore.recordRetestOutcome(
+                module: mod,
+                questionType: qType,
+                totalCount: report.totalQuestions,
+                correctCount: report.correctCount,
+                slowOrErasedCount: stuckOrError,
+                bankQids: bankQids
+            ) {
+                evaluatedTypeRecord = updated
+                memoryStore.updateTypeMasteryMarkdownSection(typeMasteryStore.buildMemoryMarkdownSection())
+                onAfterEnqueue()
+            }
+        }
     }
 }
