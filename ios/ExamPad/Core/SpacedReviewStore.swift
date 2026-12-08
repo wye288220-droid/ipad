@@ -12,6 +12,12 @@ public struct SpacedReviewItem: Codable, Equatable, Identifiable, Sendable {
     public let questionLabel: String
     public let moduleTag: String
     public var canvasRect: CodableRect
+    public var passageRect: CodableRect?
+    public var materialText: String?
+    public var materialImagesBase64: [String]?
+    public var stemText: String?
+    public var optionsMap: [String: String]?
+    public var questionType: String?
     public var wrongOption: String?
     public var correctOption: String
     public var errorReason: String
@@ -49,6 +55,12 @@ public struct SpacedReviewItem: Codable, Equatable, Identifiable, Sendable {
         questionLabel: String,
         moduleTag: String,
         canvasRect: CodableRect,
+        passageRect: CodableRect? = nil,
+        materialText: String? = nil,
+        materialImagesBase64: [String]? = nil,
+        stemText: String? = nil,
+        optionsMap: [String: String]? = nil,
+        questionType: String? = nil,
         wrongOption: String? = nil,
         correctOption: String,
         errorReason: String = "",
@@ -65,6 +77,12 @@ public struct SpacedReviewItem: Codable, Equatable, Identifiable, Sendable {
         self.questionLabel = questionLabel
         self.moduleTag = moduleTag
         self.canvasRect = canvasRect
+        self.passageRect = passageRect
+        self.materialText = materialText
+        self.materialImagesBase64 = materialImagesBase64
+        self.stemText = stemText
+        self.optionsMap = optionsMap
+        self.questionType = questionType
         self.wrongOption = wrongOption
         self.correctOption = correctOption
         self.errorReason = errorReason
@@ -73,6 +91,31 @@ public struct SpacedReviewItem: Codable, Equatable, Identifiable, Sendable {
         self.lastReviewedAt = lastReviewedAt
         self.reviewCount = reviewCount
         self.createdAt = createdAt
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.id = try c.decode(String.self, forKey: .id)
+        self.paperHash = try c.decode(String.self, forKey: .paperHash)
+        self.paperTitle = try c.decode(String.self, forKey: .paperTitle)
+        self.questionId = try c.decode(String.self, forKey: .questionId)
+        self.questionLabel = try c.decode(String.self, forKey: .questionLabel)
+        self.moduleTag = try c.decode(String.self, forKey: .moduleTag)
+        self.canvasRect = try c.decode(CodableRect.self, forKey: .canvasRect)
+        self.passageRect = try c.decodeIfPresent(CodableRect.self, forKey: .passageRect)
+        self.materialText = try c.decodeIfPresent(String.self, forKey: .materialText)
+        self.materialImagesBase64 = try c.decodeIfPresent([String].self, forKey: .materialImagesBase64)
+        self.stemText = try c.decodeIfPresent(String.self, forKey: .stemText)
+        self.optionsMap = try c.decodeIfPresent([String: String].self, forKey: .optionsMap)
+        self.questionType = try c.decodeIfPresent(String.self, forKey: .questionType)
+        self.wrongOption = try c.decodeIfPresent(String.self, forKey: .wrongOption)
+        self.correctOption = try c.decode(String.self, forKey: .correctOption)
+        self.errorReason = try c.decodeIfPresent(String.self, forKey: .errorReason) ?? ""
+        self.stage = try c.decodeIfPresent(Int.self, forKey: .stage) ?? 0
+        self.dueAt = try c.decode(Int64.self, forKey: .dueAt)
+        self.lastReviewedAt = try c.decodeIfPresent(Int64.self, forKey: .lastReviewedAt)
+        self.reviewCount = try c.decodeIfPresent(Int.self, forKey: .reviewCount) ?? 0
+        self.createdAt = try c.decodeIfPresent(Int64.self, forKey: .createdAt) ?? 0
     }
 }
 
@@ -194,6 +237,9 @@ public final class SpacedReviewStore: ObservableObject {
                 existing.wrongOption = g.userOption?.rawValue
                 existing.correctOption = g.correctOption.rawValue
                 existing.canvasRect = g.canvasRect
+                if let pRect = g.passageRect {
+                    existing.passageRect = pRect
+                }
                 if existing.errorReason.isEmpty {
                     existing.errorReason = reasonText
                 }
@@ -209,6 +255,7 @@ public final class SpacedReviewStore: ObservableObject {
                     questionLabel: g.questionLabel,
                     moduleTag: g.moduleTag,
                     canvasRect: g.canvasRect,
+                    passageRect: g.passageRect,
                     wrongOption: g.userOption?.rawValue,
                     correctOption: g.correctOption.rawValue,
                     errorReason: reasonText,

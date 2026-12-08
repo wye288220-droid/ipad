@@ -48,6 +48,8 @@ public struct StudySyncSnapshot: Codable, Equatable, Sendable {
     public let launchUrls: [String: String]
     public let dueReviewCount: Int?
     public let latestAccuracyPercent: Double?
+    public let typeMastery: [TypeMasteryRecord]?
+    public let voiceDiscussions: [VoiceDiscussionEntry]?
 }
 
 public enum HubSyncSettings {
@@ -146,6 +148,8 @@ public final class HubSyncService: ObservableObject {
         latestQuestionId: String? = nil,
         dueReviewCount: Int? = nil,
         latestAccuracyPercent: Double? = nil,
+        typeMastery: [TypeMasteryRecord]? = nil,
+        voiceDiscussions: [VoiceDiscussionEntry]? = nil,
         now: Date = Date()
     ) -> StudySyncSnapshot {
         let metrics = StudyDashboardMetrics.compute(
@@ -235,7 +239,9 @@ public final class HubSyncService: ObservableObject {
                 "dashboard": DeepLinkRouter.buildURL(for: .dashboard).absoluteString
             ],
             dueReviewCount: dueReviewCount,
-            latestAccuracyPercent: latestAccuracyPercent
+            latestAccuracyPercent: latestAccuracyPercent,
+            typeMastery: typeMastery,
+            voiceDiscussions: voiceDiscussions
         )
     }
 
@@ -270,9 +276,11 @@ public final class HubSyncService: ObservableObject {
         latestQuestionId: String? = nil,
         dueReviewCount: Int? = nil,
         latestAccuracyPercent: Double? = nil,
+        typeMasteryStore: TypeMasteryStore? = nil,
         now: Date = Date()
     ) async -> Result<String, Error> {
         let token = bearerToken ?? keyStore.loadGatewayToken() ?? ""
+        let resolvedTypeStore = typeMasteryStore ?? TypeMasteryStore.shared
         let snapshot = Self.buildSnapshot(
             papers: library.papers,
             snapshots: library.loadAllSessionSnapshots(),
@@ -282,6 +290,8 @@ public final class HubSyncService: ObservableObject {
             latestQuestionId: latestQuestionId,
             dueReviewCount: dueReviewCount,
             latestAccuracyPercent: latestAccuracyPercent,
+            typeMastery: resolvedTypeStore.records,
+            voiceDiscussions: Array(resolvedTypeStore.voiceDiscussions.prefix(60)),
             now: now
         )
 
@@ -320,11 +330,13 @@ public final class HubSyncService: ObservableObject {
         memoryStore: LearningMemoryStore,
         latestQuestionId: String? = nil,
         dueReviewCount: Int? = nil,
-        latestAccuracyPercent: Double? = nil
+        latestAccuracyPercent: Double? = nil,
+        typeMasteryStore: TypeMasteryStore? = nil
     ) {
         guard HubSyncSettings.isAutoSyncEnabled(defaults: defaults) else { return }
         let cfg = AIReviewConfig.loadSaved()
         guard !cfg.gatewayURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        let resolvedTypeStore = typeMasteryStore ?? TypeMasteryStore.shared
         Task { @MainActor [weak self] in
             guard let self else { return }
             _ = await self.syncNow(
@@ -333,7 +345,8 @@ public final class HubSyncService: ObservableObject {
                 config: cfg,
                 latestQuestionId: latestQuestionId,
                 dueReviewCount: dueReviewCount,
-                latestAccuracyPercent: latestAccuracyPercent
+                latestAccuracyPercent: latestAccuracyPercent,
+                typeMasteryStore: resolvedTypeStore
             )
         }
     }
