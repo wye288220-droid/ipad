@@ -177,6 +177,7 @@ public enum AppTheme {
     public static let zinc900UI = UIColor(hex: "#18181B")
     public static let zinc900Foreground = Color(hex: "#FAFAFA")
     public static let destructive = Color(hex: "#EF4444")
+    public static let success = Color(hex: "#047857")
     public static let overtimeBg = Color(hex: "#FEF3C7")
     public static let overtimeBorder = Color(hex: "#F59E0B")
     public static let overtimeText = Color(hex: "#B45309")
