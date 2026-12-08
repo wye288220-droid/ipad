@@ -24,36 +24,36 @@ final class V16GradingAndReviewTests: XCTestCase {
         // 1. 分组范围格式
         let grouped = AnswerKeyParser.parse("1-5 ACBDC 6-10 BDACA")
         XCTAssertEqual(grouped.count, 10)
-        XCTAssertEqual(grouped["q001"], .a)
-        XCTAssertEqual(grouped["q005"], .c)
-        XCTAssertEqual(grouped["q006"], .b)
-        XCTAssertEqual(grouped["q010"], .a)
+        XCTAssertEqual(grouped["q001"], .A)
+        XCTAssertEqual(grouped["q005"], .C)
+        XCTAssertEqual(grouped["q006"], .B)
+        XCTAssertEqual(grouped["q010"], .A)
 
         // 2. 题号分隔混合格式
         let numbered = AnswerKeyParser.parse("1.A 2、C 3)B 4：D 5 c")
         XCTAssertEqual(numbered.count, 5)
-        XCTAssertEqual(numbered["q001"], .a)
-        XCTAssertEqual(numbered["q002"], .c)
-        XCTAssertEqual(numbered["q003"], .b)
-        XCTAssertEqual(numbered["q004"], .d)
-        XCTAssertEqual(numbered["q005"], .c)
+        XCTAssertEqual(numbered["q001"], .A)
+        XCTAssertEqual(numbered["q002"], .C)
+        XCTAssertEqual(numbered["q003"], .B)
+        XCTAssertEqual(numbered["q004"], .D)
+        XCTAssertEqual(numbered["q005"], .C)
 
         // 3. 纯字母紧凑串
         let compact = AnswerKeyParser.parse("ACBDCBDACA")
         XCTAssertEqual(compact.count, 10)
-        XCTAssertEqual(compact["q001"], .a)
-        XCTAssertEqual(compact["q009"], .c)
+        XCTAssertEqual(compact["q001"], .A)
+        XCTAssertEqual(compact["q009"], .C)
 
         // 4. 内置样卷 PDF 尾页参考答案自动提取
         let pdfData = MockExamPDFGenerator.generateMockPaperData()
         let doc = try XCTUnwrap(PDFDocument(data: pdfData))
         let extracted = AnswerKeyParser.extractFromPDF(document: doc)
         XCTAssertEqual(extracted.count, 5)
-        XCTAssertEqual(extracted["q001"], .b)
-        XCTAssertEqual(extracted["q002"], .b)
-        XCTAssertEqual(extracted["q003"], .c)
-        XCTAssertEqual(extracted["q004"], .c)
-        XCTAssertEqual(extracted["q005"], .c)
+        XCTAssertEqual(extracted["q001"], .B)
+        XCTAssertEqual(extracted["q002"], .B)
+        XCTAssertEqual(extracted["q003"], .C)
+        XCTAssertEqual(extracted["q004"], .C)
+        XCTAssertEqual(extracted["q005"], .C)
     }
 
     @MainActor
@@ -71,22 +71,22 @@ final class V16GradingAndReviewTests: XCTestCase {
         _ = store.start()
         // q001: 错选 A，耗时 40s
         nowMs += 40_000
-        _ = store.selectAnswer(.a)
+        _ = store.selectAnswer(.A)
         // q002: 选对 B，但耗时 105s（触发卡壳蒙对）
         _ = store.switchToQuestion("q002", isRollback: false)
         nowMs += 105_000
-        _ = store.selectAnswer(.b)
+        _ = store.selectAnswer(.B)
         // q003: 错选 D，耗时 70s（应排在 q001 之前因为同为 wrong 但耗时更久）
         _ = store.switchToQuestion("q003", isRollback: false)
         nowMs += 70_000
-        _ = store.selectAnswer(.d)
+        _ = store.selectAnswer(.D)
         // q004: 未作答
         _ = store.switchToQuestion("q004", isRollback: false)
         nowMs += 10_000
         // q005: 选对 C，耗时 30s（稳对）
         _ = store.switchToQuestion("q005", isRollback: false)
         nowMs += 30_000
-        _ = store.selectAnswer(.c)
+        _ = store.selectAnswer(.C)
 
         let summary = ExamAnalyticsEngine.analyze(
             sessionId: store.sessionId,
@@ -98,7 +98,7 @@ final class V16GradingAndReviewTests: XCTestCase {
             questionIds: store.questionIds
         )
         let key: [String: AnswerOption] = [
-            "q001": .b, "q002": .b, "q003": .c, "q004": .c, "q005": .c
+            "q001": .B, "q002": .B, "q003": .C, "q004": .C, "q005": .C
         ]
 
         let report = GradingEngine.grade(
