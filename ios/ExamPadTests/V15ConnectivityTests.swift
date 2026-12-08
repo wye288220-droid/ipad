@@ -89,7 +89,7 @@ final class V15ConnectivityTests: XCTestCase {
     func testHubSyncServiceSnapshotSanitizationBearerHeaderAndRedaction() async throws {
         let libDir = makeTempDir("lib")
         let memDir = makeTempDir("mem")
-        let library = PaperLibrary(baseDirectory: libDir)
+        let library = PaperLibrary(baseURL: libDir)
         let memoryStore = LearningMemoryStore(directoryURL: memDir)
 
         let pdfData = MockExamPDFGenerator.generateMockPaperData(title: "v15_sync_demo.pdf")
@@ -141,7 +141,7 @@ final class V15ConnectivityTests: XCTestCase {
         defer { defaults.removePersistentDomain(forName: suiteName) }
 
         let service = HubSyncService(transport: transport, keyStore: keyStore, defaults: defaults)
-        var cfg = AIReviewConfig.defaultConfig()
+        var cfg = AIReviewConfig()
         cfg.gatewayURL = "http://127.0.0.1:8788/"
 
         let result = await service.syncNow(
