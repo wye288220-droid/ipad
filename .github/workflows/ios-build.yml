@@ -95,10 +95,10 @@ jobs:
           import os, shutil, subprocess, glob
 
           names = [
-              "01_v16_grading_sheet.jpg",
-              "02_v16_home_spaced_review.jpg",
-              "03_v16_clean_redo_canvas.jpg",
-              "04_v16_mistake_book_pdf_preview.jpg",
+              "01_v17_canvas_inline_voice.jpg",
+              "02_v17_rebuilt_pdf_redo_canvas.jpg",
+              "03_v17_type_retest_mastery.jpg",
+              "04_v17_memory_type_mastery_hub.jpg",
           ]
           out_dir = os.path.abspath("../build/previews")
           os.makedirs(out_dir, exist_ok=True)
