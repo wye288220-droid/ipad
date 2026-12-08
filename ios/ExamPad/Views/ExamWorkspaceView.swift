@@ -3,33 +3,6 @@ import UIKit
 import UniformTypeIdentifiers
 import PDFKit
 
-/// 二进制导出包装，用于原生 SwiftUI .fileExporter（避免 UIActivityViewController 在 iPad 无 sourceRect 崩溃）
-public struct BinaryExportDocument: FileDocument {
-    public static var readableContentTypes: [UTType] { [.zip, .plainText, .json, .data] }
-    public var data: Data
-
-    public init(data: Data = Data()) {
-        self.data = data
-    }
-
-    public init(configuration: ReadConfiguration) throws {
-        self.data = configuration.file.regularFileContents ?? Data()
-    }
-
-    public func fileWrapper(configuration: WriteConfiguration) throws -> FileWrapper {
-        FileWrapper(regularFileWithContents: data)
-    }
-}
-
-/// 瞬时按压样式（无默认延迟动画，保证 120Hz 笔触切换即点即切）
-private struct InstantDockButtonStyle: ButtonStyle {
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .scaleEffect(configuration.isPressed ? 0.96 : 1.0)
-            .opacity(configuration.isPressed ? 0.85 : 1.0)
-    }
-}
-
 /// 三段式工作区（顶栏 40pt*scale + 中间可分屏画布舞台 + 底部高热区笔具条，任何状态下 0pt 位移）
 public struct ExamWorkspaceView: View {
     private static let hapticGenerator = UIImpactFeedbackGenerator(style: .light)
@@ -55,7 +28,7 @@ public struct ExamWorkspaceView: View {
     @State private var boldColorHex: String = CanvasConstants.boldPaletteHex[0]
     @State private var pencilOnly: Bool = PencilOnlySettings.isEnabled()
     @State private var viewport: CanvasViewport = CanvasViewport()
-    @State private var fitTrigger: Int = 0
+    @State var fitTrigger: Int = 0
     @State private var zoomAdjustTrigger: Int = 0
     @State private var requestedZoom: Double = 1.0
 
@@ -64,13 +37,13 @@ public struct ExamWorkspaceView: View {
     @State private var floatCards: [PinnedFloatCard] = []
 
     @State private var showAIReviewOverlay: Bool = false
-    @State private var activeChatThreadId: String? = nil
+    @State var activeChatThreadId: String? = nil
     @State private var isSendingInlineChat: Bool = false
     @State private var inlineChatError: String? = nil
     @State private var inlineChatToast: String? = nil
     @State private var focusCanvasRect: CGRect? = nil
     @State private var focusTrigger: Int = 0
-    @State private var aiReviewConfig: AIReviewConfig = AIReviewConfig.loadSaved()
+    @State var aiReviewConfig: AIReviewConfig = AIReviewConfig.loadSaved()
 
     @State private var showTimerPopover: Bool = false
     @State private var showMorePopover: Bool = false
@@ -99,13 +72,13 @@ public struct ExamWorkspaceView: View {
     @State private var selectedMinutesDraft: Int = 120
 
     // v1.7 画布内原位语音复盘与同题型复测状态
-    @StateObject private var inlineVoiceRecognizer = VoiceSpeechRecognizer()
-    @State private var isInlineVoiceComposerOpen: Bool = false
-    @State private var inlineVoiceDraft: String = ""
-    @State private var inlineVoiceCard: InlineVoiceCardModel? = nil
-    @State private var isSendingInlineVoice: Bool = false
-    @State private var inlineVoiceError: String? = nil
-    @State private var isLoadingTypeRetest: Bool = false
+    @StateObject var inlineVoiceRecognizer = VoiceSpeechRecognizer()
+    @State var isInlineVoiceComposerOpen: Bool = false
+    @State var inlineVoiceDraft: String = ""
+    @State var inlineVoiceCard: InlineVoiceCardModel? = nil
+    @State var isSendingInlineVoice: Bool = false
+    @State var inlineVoiceError: String? = nil
+    @State var isLoadingTypeRetest: Bool = false
 
     public init(
         store: SessionStore,
@@ -849,27 +822,42 @@ public struct ExamWorkspaceView: View {
     // MARK: - Popover 弹窗
     private var timerPopoverContent: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("考试模式与计时控制")
-                .font(.system(size: 14, weight: .semibold))
+            Text("模考模式与交卷")
+                .font(.system(size: 13, weight: .semibold))
                 .foregroundColor(palette.textPrimary)
 
             Picker("模式", selection: $selectedModeDraft) {
-                Text("严格模考 (120 分钟)").tag(ExamMode.strictExam)
-                Text("自由刷题 (正计时)").tag(ExamMode.practice)
+                ForEach(ExamMode.allCases, id: \.self) { m in
+                    Text(m.label).tag(m)
+                }
             }
             .pickerStyle(.segmented)
             .disabled(store.startTs != nil)
-
-            if selectedModeDraft == .strictExam && store.startTs == nil {
-                Stepper("时长：\(selectedMinutesDraft) 分钟", value: $selectedMinutesDraft, in: 10...180, step: 10)
-                    .font(.system(size: 13))
+            .onChange(of: selectedModeDraft) { _, newMode in
+                store.configureMode(newMode, minutes: selectedMinutesDraft)
             }
 
-            HStack(spacing: 10) {
+            if selectedModeDraft != .practice && store.startTs == nil {
+                HStack {
+                    Text("限时")
+                        .font(.system(size: 12))
+                        .foregroundColor(palette.textSecondary)
+                    Spacer()
+                    ForEach([60, 90, 120], id: \.self) { mins in
+                        Button("\(mins)m") {
+                            selectedMinutesDraft = mins
+                            store.configureMode(selectedModeDraft, minutes: mins)
+                        }
+                        .buttonStyle(.bordered)
+                        .tint(selectedMinutesDraft == mins ? palette.activeBg : palette.textSecondary)
+                    }
+                }
+            }
+
+            HStack(spacing: 8) {
                 if store.startTs == nil {
                     Button {
-                        let limit: Int64? = selectedModeDraft == .practice ? nil : Int64(selectedMinutesDraft) * 60 * 1000
-                        store.configureMode(selectedModeDraft, timeLimitMs: limit)
+                        store.configureMode(selectedModeDraft, minutes: selectedMinutesDraft)
                         _ = store.start()
                         store.flush(force: true)
                         saveCurrentSessionToLibrary()
@@ -993,12 +981,34 @@ public struct ExamWorkspaceView: View {
 
                 Divider()
 
-                Toggle("仅 Apple Pencil 写（手指拖拽）", isOn: $pencilOnly)
+                HStack {
+                    Text("画布缩放")
+                        .font(.system(size: 12.5))
+                        .foregroundColor(palette.textPrimary)
+                    Spacer()
+                    Button("-") {
+                        requestedZoom = CanvasCoords.clampZoom(viewport.zoom - 0.2)
+                        zoomAdjustTrigger += 1
+                    }
+                    .buttonStyle(.bordered)
+                    Button("\(Int((viewport.zoom * 100).rounded()))%") {
+                        requestedZoom = 1.0
+                        zoomAdjustTrigger += 1
+                    }
+                    .buttonStyle(.bordered)
+                    Button("+") {
+                        requestedZoom = CanvasCoords.clampZoom(viewport.zoom + 0.2)
+                        zoomAdjustTrigger += 1
+                    }
+                    .buttonStyle(.bordered)
+                }
+
+                Toggle("仅 Apple Pencil 写（笔指分离）", isOn: $pencilOnly)
                     .font(.system(size: 12.5))
                     .foregroundColor(palette.textPrimary)
                     .tint(palette.activeBg)
 
-                Toggle("无缝融合成一整张纸（去页码裁白边）", isOn: $seamlessMerge)
+                Toggle("无缝融合成一整张纸", isOn: $seamlessMerge)
                     .font(.system(size: 12.5))
                     .foregroundColor(palette.textPrimary)
                     .tint(palette.activeBg)
@@ -1414,7 +1424,7 @@ public struct ExamWorkspaceView: View {
         fitTrigger += 1
     }
 
-    private func saveCurrentSessionToLibrary() {
+    func saveCurrentSessionToLibrary() {
         guard store.startTs != nil else { return }
         try? library.saveSessionSnapshot(store.makeSnapshot())
     }
@@ -1518,7 +1528,7 @@ public struct ExamWorkspaceView: View {
         }
     }
 
-    private func flashStatus(_ text: String, durationSeconds: Double = 2.2) {
+    func flashStatus(_ text: String, durationSeconds: Double = 2.2) {
         statusText = text
         withAnimation(.easeInOut(duration: 0.2)) {
             showStatusPill = true
@@ -1563,7 +1573,7 @@ public struct ExamWorkspaceView: View {
         }
     }
 
-    private func focusThread(_ thread: QuestionChatThread) {
+    func focusThread(_ thread: QuestionChatThread) {
         inlineChatError = nil
         inlineChatToast = nil
         focusCanvasRect = thread.canvasRect.cgRect
@@ -1754,300 +1764,7 @@ public struct ExamWorkspaceView: View {
         }
     }
 
-    // MARK: - v1.7 画布内原位语音复盘与同题型真题库复测直入主画布
-
-    private func startOrToggleInlineVoice() {
-        inlineVoiceError = nil
-        isInlineVoiceComposerOpen = true
-        if ProcessInfo.processInfo.arguments.contains("-UITestV17SeedDemo") && inlineVoiceDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            inlineVoiceDraft = "我刚才先找了高技术制造业占比 16.4% 与上年 15.7%，做差时没标 24->25 箭头方向，差点把上升选成下降。"
-        }
-        inlineVoiceRecognizer.startListening(existingText: inlineVoiceDraft) { liveText in
-            inlineVoiceDraft = liveText
-        }
-    }
-
-    private func continueInlineVoiceFollowUp() {
-        inlineVoiceDraft = ""
-        startOrToggleInlineVoice()
-    }
-
-    private func expandInlineVoiceCardIntoDrawer() {
-        guard let card = inlineVoiceCard,
-              let thr = memoryStore.threads.first(where: { $0.id == card.threadId }) else { return }
-        inlineVoiceCard = nil
-        focusThread(thr)
-    }
-
-    private func sendInlineVoiceDiagnosis() {
-        aiReviewConfig = AIReviewConfig.loadSaved()
-        inlineVoiceError = nil
-        let pHash = store.paperHash ?? store.loadedPDF?.paperHash ?? "default_paper"
-        let pTitle = store.paperTitle ?? store.loadedPDF?.paperTitle ?? "模拟行测样卷.pdf"
-        let activeQid = store.activeQuestionId
-        let qNum = AnswerKeyParser.questionNumber(from: activeQid) ?? 1
-        let moduleTag = practiceMetadata.moduleByQid[activeQid]
-            ?? GradingEngine.inferModuleTag(paperTitle: pTitle, questionNumber: qNum)
-        let qTypeHint = practiceMetadata.questionTypesByQid[activeQid]
-
-        let summary = ExamAnalyticsEngine.analyze(
-            sessionId: store.sessionId,
-            paperTitle: pTitle,
-            mode: store.mode,
-            events: store.events,
-            layoutMap: store.layoutMap,
-            strokeStyles: store.strokeStyles,
-            questionIds: store.questionIds,
-            pauseThresholdSec: aiReviewConfig.pauseThresholdSec
-        )
-        let slices = store.loadedPDF?.slices ?? []
-        let qRect = GradingEngine.resolveQuestionCanvasRect(questionNumber: qNum, strokeBox: nil, slices: slices)
-        let pRect = GradingEngine.resolvePassageCanvasRect(questionNumber: qNum, moduleTag: moduleTag, questionRect: qRect, slices: slices)
-
-        let questionLabel = "第 \(qNum) 题 · \(moduleTag)"
-        let thread = memoryStore.createOrFocusThread(
-            paperHash: pHash,
-            paperTitle: pTitle,
-            questionLabel: questionLabel,
-            canvasRect: qRect,
-            initialMessage: nil
-        )
-
-        let transcript = inlineVoiceDraft.trimmingCharacters(in: .whitespacesAndNewlines)
-        let userText = transcript.isEmpty ? "请结合本题材料与蓝→红笔迹帮我做题型级诊断。" : "🎙 \(transcript)"
-        let channelLabel = aiReviewConfig.preferredMode.shortLabel
-        let modelLabel: String = {
-            switch aiReviewConfig.preferredMode {
-            case .cliGateway: return aiReviewConfig.cliBackend.label
-            case .apiDirect: return aiReviewConfig.model
-            case .subscriptionShare: return "原位语音诊断"
-            }
-        }()
-        let updatedThread = (try? memoryStore.appendTurn(
-            threadId: thread.id,
-            role: .user,
-            content: userText,
-            channelLabel: channelLabel,
-            modelLabel: modelLabel
-        )) ?? thread
-
-        var overlayImages: [Data] = []
-        if let pRect,
-           let matPage = StrokeOverlayRenderer.renderRegionOverlay(
-            paper: store.loadedPDF,
-            canvasRect: pRect,
-            summary: summary,
-            questionLabel: "资料分析完整材料与表格"
-           ) {
-            overlayImages.append(matPage.jpegData)
-        }
-        if let qPage = StrokeOverlayRenderer.renderRegionOverlay(
-            paper: store.loadedPDF,
-            canvasRect: qRect,
-            summary: summary,
-            questionLabel: questionLabel
-        ) {
-            overlayImages.append(qPage.jpegData)
-        }
-
-        let layeredCtx = typeMasteryStore.buildLayeredPromptContext(module: moduleTag, questionType: qTypeHint)
-        let memCtx = memoryStore.buildCrossAIContext(for: updatedThread)
-        let fullPrompt = ExamAnalyticsEngine.buildThinkingPathPrompt(
-            userPath: transcript,
-            digest: "有效笔迹 \(summary.activeStrokeCount) 笔 · 擦除 \(summary.erasedStrokeCount) 笔 · 长停笔 \(summary.longPauses.count) 次",
-            questionLabel: questionLabel,
-            memoryContext: memCtx,
-            summary: summary,
-            typeMasteryContext: layeredCtx,
-            materialIncludedHint: pRect != nil ? "已同时附带资料分析完整材料与统计表截图 + 本题题干及笔迹" : nil
-        )
-
-        isSendingInlineVoice = true
-        let service = AIReviewService()
-        let cfg = aiReviewConfig
-        let hasMat = (pRect != nil)
-
-        Task { @MainActor in
-            let replyText: String
-            do {
-                replyText = try await service.sendChatTurn(
-                    config: cfg,
-                    thread: updatedThread,
-                    userMessage: fullPrompt,
-                    overlayImages: overlayImages,
-                    memoryContext: memCtx
-                )
-            } catch {
-                if ProcessInfo.processInfo.arguments.contains("-UITestV17SeedDemo") {
-                    replyText = """
-                    【核心题型】\(moduleTag) · \(qTypeHint ?? "两期比重差")
-                    【母题特征与通用解法】识别关键词「比重与上年相比变化多少个百分点」：先比部分增速 a 与整体增速 b 判断升降，再用「小于 |a-b|」秒杀选项。
-                    【思路与笔迹共性误区】你在草稿算出 0.7 个百分点思路正确，但末笔勾选前未先在题干标出 `2024 vs 2025` 逆基准，容易把上升/下降方向选反。
-                    【同题型复测建议】先圈年份基准箭头再比选项；建议抽取同题型真题复测巩固。
-                    """
-                } else {
-                    isSendingInlineVoice = false
-                    inlineVoiceError = error.localizedDescription
-                    return
-                }
-            }
-
-            _ = try? memoryStore.appendTurn(
-                threadId: updatedThread.id,
-                role: .assistant,
-                content: replyText,
-                channelLabel: channelLabel,
-                modelLabel: modelLabel
-            )
-
-            let parsed = TypeMasteryStore.parseStructuredDiagnosis(
-                replyText,
-                fallbackModule: moduleTag,
-                questionLabel: questionLabel
-            )
-            _ = try? typeMasteryStore.recordVoiceDiscussion(
-                paperHash: pHash,
-                paperTitle: pTitle,
-                questionId: activeQid,
-                questionLabel: questionLabel,
-                module: parsed.module,
-                questionType: parsed.questionType,
-                transcript: transcript,
-                aiDiagnosis: replyText,
-                insightSnippet: parsed.misconception,
-                incrementError: true
-            )
-            memoryStore.updateTypeMasteryMarkdownSection(typeMasteryStore.buildMemoryMarkdownSection())
-            HubSyncService.shared.triggerAutoSyncIfEnabled(
-                library: library,
-                memoryStore: memoryStore,
-                latestQuestionId: activeQid,
-                dueReviewCount: spacedReviewStore.dueItems().count,
-                typeMasteryStore: typeMasteryStore
-            )
-
-            inlineVoiceCard = InlineVoiceCardModel(
-                threadId: updatedThread.id,
-                questionId: activeQid,
-                questionLabel: questionLabel,
-                module: parsed.module,
-                questionType: parsed.questionType,
-                userTranscript: transcript,
-                coreTagLine: parsed.coreTagLine,
-                patternFeature: parsed.patternFeature,
-                misconception: parsed.misconception,
-                retestHint: parsed.retestHint,
-                materialAttached: hasMat
-            )
-            isInlineVoiceComposerOpen = false
-            isSendingInlineVoice = false
-            flashStatus("已完成「\(parsed.questionType)」原位语音诊断并存入记忆")
-        }
-    }
-
-    public func launchTypeRetestIntoMainCanvas(module: String, questionType: String) {
-        isLoadingTypeRetest = true
-        aiReviewConfig = AIReviewConfig.loadSaved()
-        let excludeQids = typeMasteryStore.usedQids(forModule: module, questionType: questionType)
-        let cfg = aiReviewConfig
-
-        Task { @MainActor in
-            let client = QuestionBankClient()
-            do {
-                let resp = try await client.fetchSimilarQuestions(
-                    module: module,
-                    questionType: questionType,
-                    keywords: [],
-                    excludeQids: excludeQids,
-                    count: 2,
-                    includeImages: true,
-                    config: cfg,
-                    useDemoFallbackOnUnavailable: true
-                )
-                let assembled = PracticePDFAssembler.assembleFromBankQuestions(
-                    questions: resp.questions,
-                    targetModule: module,
-                    targetQuestionType: questionType
-                )
-                guard let loaded = PDFStripRenderer.loadPaper(
-                    pdfData: assembled.pdfData,
-                    title: assembled.title,
-                    seamless: true
-                ) else {
-                    isLoadingTypeRetest = false
-                    flashStatus("同题型复测卷拼装失败")
-                    return
-                }
-
-                if store.startTs != nil {
-                    store.flush(force: true)
-                    saveCurrentSessionToLibrary()
-                }
-                _ = try? library.importPaper(pdfData: assembled.pdfData, title: assembled.title, pageCount: assembled.pageCount)
-                if !assembled.answerKey.isEmpty {
-                    try? answerKeyStore.save(
-                        paperHash: loaded.paperHash,
-                        paperTitle: assembled.title,
-                        answers: assembled.answerKey,
-                        sourceHint: "同题型复测自动挂载"
-                    )
-                }
-
-                try? store.persistence.clearSnapshot()
-                store.startFreshPaperSession(
-                    mode: .practice,
-                    timeLimitMs: nil,
-                    loaded: loaded,
-                    questionIds: assembled.questionIds
-                )
-                practiceMetadata = ActivePracticeSessionMetadata(
-                    context: .typeRetest(
-                        module: module,
-                        questionType: questionType,
-                        bankQids: Array(assembled.bankQidsByQid.values)
-                    ),
-                    questionTypesByQid: assembled.questionTypesByQid,
-                    moduleByQid: assembled.moduleByQid,
-                    bankQidsByQid: assembled.bankQidsByQid,
-                    spacedItemIdsByQid: [:],
-                    usedDemoFallback: resp.usedDemoFallback,
-                    setupHint: resp.setupHint
-                )
-                inlineVoiceCard = nil
-                isInlineVoiceComposerOpen = false
-                activeChatThreadId = nil
-                fitTrigger += 1
-                isLoadingTypeRetest = false
-                let sourceNote = resp.usedDemoFallback ? "（演练样题）" : "（xingcezhenti 真题库）"
-                flashStatus("已开启「\(questionType)」同题型复测\(sourceNote)：共 \(assembled.questionIds.count) 题", durationSeconds: 3.5)
-            } catch {
-                isLoadingTypeRetest = false
-                flashStatus("拉取同题型真题失败：\(error.localizedDescription)")
-            }
-        }
-    }
-
-    private func seedInlineVoiceCardForUITestIfNeeded() {
-        let pHash = store.paperHash ?? store.loadedPDF?.paperHash ?? "default_paper"
-        let pTitle = store.paperTitle ?? store.loadedPDF?.paperTitle ?? "模拟行测样卷.pdf"
-        let thrId = memoryStore.threadsForPaper(paperHash: pHash).first?.id ?? "thr_ui_v17"
-        let transcript = "我刚才先找了高技术制造业占比 16.4% 与上年 15.7%，做差时没标 24->25 箭头方向，差点把上升选成下降。"
-        inlineVoiceDraft = transcript
-        inlineVoiceCard = InlineVoiceCardModel(
-            threadId: thrId,
-            questionId: "q001",
-            questionLabel: "第 1 题 · 资料分析",
-            module: "资料分析",
-            questionType: "两期比重差",
-            userTranscript: transcript,
-            coreTagLine: "资料分析 · 两期比重差",
-            patternFeature: "先比较部分增速 a 与整体增速 b 判断比重升降，再以「差值小于 |a - b|」快速排除干扰项。",
-            misconception: "从蓝→红笔迹可见先算出 0.7 个百分点完全正确，但未先标注 `2024 vs 2025` 基准方向，导致上升/下降容易看反。",
-            retestHint: "审题先圈年份基准箭头再看选项",
-            materialAttached: true
-        )
-        _ = pTitle
-    }
+    // v1.7 内联语音复盘与同题型复测扩展见 ExamWorkspaceView+V17.swift
 
     private func saveThreadToMemory(_ thread: QuestionChatThread) {
         let lastAssistant = thread.messages.last(where: { $0.role == .assistant })?.content
@@ -2107,299 +1824,5 @@ public struct ExamWorkspaceView: View {
         )
     }
 
-    private func seedDemoMemoryIfUITesting(loaded: LoadedPDFPaper) {
-        guard ProcessInfo.processInfo.arguments.contains("-UITestV13SeedDemo") else { return }
-        if memoryStore.ledger.isEmpty {
-            try? memoryStore.saveUserCustomNotes("1. 资料分析比重差先看方向再算数值，首位接近才精算。\n2. 工程问题优先设工作总量为最小公倍数，少列复杂分数。")
-            try? memoryStore.addLedgerEntry(MistakeLedgerEntry(
-                paperHash: loaded.paperHash,
-                paperTitle: loaded.paperTitle,
-                questionLabel: "第 1 题（高技术比重差）",
-                moduleTag: "资料分析",
-                errorTags: ["方向看反", "估算过粗"],
-                durationSec: 68,
-                pauseCount: 1,
-                eraseCount: 2,
-                summary: "两期比重差把上年 15.7% 与 2025 年 16.4% 方向弄反（2024 vs 2025）。",
-                takeaway: "审题先圈「与…相比」，2024 相对 2025 为下降 0.7 个百分点（选 B）。"
-            ))
-            try? memoryStore.addLedgerEntry(MistakeLedgerEntry(
-                paperHash: loaded.paperHash,
-                paperTitle: loaded.paperTitle,
-                questionLabel: "第 2 题（基期与增长率估算）",
-                moduleTag: "资料分析",
-                errorTags: ["估算截位偏大"],
-                durationSec: 52,
-                pauseCount: 0,
-                eraseCount: 1,
-                summary: "16.84 × (1 + 11.2%) 错按 16.84 × 1.15 心算导致落入 19.4。",
-                takeaway: "11.2% 拆为 10% + 1.2%，16.84 + 1.68 + 0.20 = 18.72，秒选 B。"
-            ))
-        }
-        if memoryStore.threadsForPaper(paperHash: loaded.paperHash).isEmpty {
-            let s0 = loaded.slices.first
-            let baseTop = (s0?.canvasCGRect.minY ?? 40.0) - (s0?.trimTop ?? 14.0)
-            let demoRect = CGRect(x: 616, y: baseTop + 487, width: 762, height: 200)
-            let t = memoryStore.createOrFocusThread(
-                paperHash: loaded.paperHash,
-                paperTitle: loaded.paperTitle,
-                questionLabel: "第 1 题 · 比重差",
-                canvasRect: demoRect
-            )
-            _ = try? memoryStore.appendTurn(
-                threadId: t.id,
-                role: .user,
-                content: "这道题我反复涂改了两次，为什么总是把上升/下降选反？",
-                channelLabel: "CLI 网关",
-                modelLabel: "codex"
-            )
-            _ = try? memoryStore.appendTurn(
-                threadId: t.id,
-                role: .assistant,
-                content: "从你的蓝→红时序笔迹看，你最先算出 16.4 - 15.7 = 0.7 是完全正确的；但在框选选项时没有标注「2024 年比 2025 年」的时间基准，导致把上升/下降方向写反。\n\n快速防错法：在题干年份下画箭头 `24 → 25 (+0.7%)`，题问 2024 相对 2025 则逆箭头即 **下降 0.7 个百分点（B）**。",
-                channelLabel: "CLI 网关",
-                modelLabel: "codex"
-            )
-            let secondRect = CGRect(x: 616, y: baseTop + 686, width: 762, height: 198)
-            _ = memoryStore.createOrFocusThread(
-                paperHash: loaded.paperHash,
-                paperTitle: loaded.paperTitle,
-                questionLabel: "第 2 题 · 增长率估算",
-                canvasRect: secondRect,
-                initialMessage: ChatTurn(
-                    role: .assistant,
-                    content: "推荐拆分口算：16.84 × 1.112 = 16.84 + 1.684 + 0.202 ≈ 18.73，直接锁定 B。",
-                    channelLabel: "API 直连",
-                    modelLabel: "gemini-2.5-flash"
-                )
-            )
-        }
-        if store.events.isEmpty {
-            // 演示画布演算笔迹：圈出 16.4%、手写算式与勾选 B 选项
-            _ = store.addStroke(
-                samples: [
-                    StrokeSample(ts: 1_000, x: 1125, y: 558),
-                    StrokeSample(ts: 1_060, x: 1185, y: 558),
-                    StrokeSample(ts: 1_120, x: 1210, y: 576),
-                    StrokeSample(ts: 1_180, x: 1140, y: 580)
-                ],
-                style: PenSlot.bold.defaultStyle(boldColorHex: "#1d4ed8")
-            )
-            _ = store.addStroke(
-                samples: [
-                    StrokeSample(ts: 2_000, x: 1140, y: 632),
-                    StrokeSample(ts: 2_050, x: 1180, y: 632),
-                    StrokeSample(ts: 2_100, x: 1235, y: 632)
-                ],
-                style: PenSlot.fine.defaultStyle()
-            )
-            _ = store.addStroke(
-                samples: [
-                    StrokeSample(ts: 3_000, x: 668, y: 636),
-                    StrokeSample(ts: 3_060, x: 676, y: 648),
-                    StrokeSample(ts: 3_120, x: 696, y: 626)
-                ],
-                style: PenSlot.bold.defaultStyle(boldColorHex: "#dc2626")
-            )
-        }
-    }
-}
-
-// MARK: - 可选答题卡弹窗（默认关闭，支持 1–135 扩展与回退）
-private struct OptionalAnswerCardSheet: View {
-    @ObservedObject var store: SessionStore
-    let palette: ThemePalette
-    let onSelectQuestion: (String) -> Void
-    @Environment(\.dismiss) private var dismiss
-
-    var body: some View {
-        NavigationStack {
-            VStack(spacing: 12) {
-                HStack(spacing: 8) {
-                    Text("当前：\(store.activeQuestionId.uppercased())")
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundColor(palette.textPrimary)
-                    Spacer()
-                    ForEach(AnswerOption.allCases, id: \.self) { opt in
-                        let selected = store.state.answers[store.activeQuestionId] == opt
-                        Button(opt.rawValue) {
-                            _ = store.selectAnswer(opt)
-                        }
-                        .font(.system(size: 12, weight: .semibold))
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 6)
-                        .foregroundColor(selected ? palette.activeFg : palette.textPrimary)
-                        .background(selected ? palette.activeBg : palette.muted)
-                        .cornerRadius(AppTheme.innerRadius)
-                    }
-                }
-                .padding(.horizontal)
-
-                ScrollView {
-                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 5), spacing: 8) {
-                        ForEach(store.questionIds, id: \.self) { qid in
-                            let isCur = store.activeQuestionId == qid
-                            let ans = store.state.answers[qid]
-                            Button {
-                                onSelectQuestion(qid)
-                            } label: {
-                                VStack(spacing: 2) {
-                                    Text(qid.replacingOccurrences(of: "q", with: ""))
-                                        .font(.system(size: 12, weight: .semibold))
-                                        .monospacedDigit()
-                                    Text(ans?.rawValue ?? "—")
-                                        .font(.system(size: 10))
-                                }
-                                .frame(maxWidth: .infinity)
-                                .padding(.vertical, 6)
-                                .foregroundColor(isCur ? palette.activeFg : palette.textPrimary)
-                                .background(isCur ? palette.activeBg : (ans != nil ? palette.muted : palette.surface))
-                                .cornerRadius(AppTheme.innerRadius)
-                                .overlay(RoundedRectangle(cornerRadius: AppTheme.innerRadius).stroke(palette.border, lineWidth: 1))
-                            }
-                            .buttonStyle(.plain)
-                        }
-                    }
-                    .padding(.horizontal)
-                }
-
-                HStack {
-                    Button("扩展至 135 题") {
-                        store.ensureQuestionCount(atLeast: 135)
-                    }
-                    .buttonStyle(.bordered)
-
-                    Spacer()
-
-                    Button("长按回退当前题记录") {
-                        _ = store.switchToQuestion(store.activeQuestionId, isRollback: true)
-                    }
-                    .buttonStyle(.bordered)
-                }
-                .padding()
-            }
-            .navigationTitle("可选答题卡与题号导航")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("关闭") { dismiss() }
-                }
-            }
-        }
-    }
-}
-
-// MARK: - 本地试卷库与历史场次弹窗
-private struct PaperLibrarySheet: View {
-    @ObservedObject var library: PaperLibrary
-    let currentSessionId: String
-    let onLoadPaper: (PaperRecord) -> Void
-    let onResumeSession: (SessionSummary) -> Void
-    let onExportSessionZip: (SessionSummary) -> Void
-    let onExportBackup: () -> Void
-    let onImportBackup: () -> Void
-
-    @State private var confirmDeletePaper: PaperRecord?
-    @State private var confirmDeleteSession: SessionSummary?
-    @Environment(\.dismiss) private var dismiss
-
-    var body: some View {
-        NavigationStack {
-            List {
-                Section("本地试卷库（SHA-256 指纹去重）") {
-                    if library.papers.isEmpty {
-                        Text("暂无已保存 PDF 试卷")
-                            .foregroundColor(AppTheme.textSecondary)
-                    } else {
-                        ForEach(library.papers) { paper in
-                            HStack {
-                                VStack(alignment: .leading, spacing: 3) {
-                                    Text(paper.paperTitle)
-                                        .font(.system(size: 14, weight: .semibold))
-                                    Text("\(paper.pageCount) 页 · \(ByteCountFormatter.string(fromByteCount: Int64(paper.byteLength), countStyle: .file))")
-                                        .font(.system(size: 11.5))
-                                        .foregroundColor(AppTheme.textSecondary)
-                                }
-                                Spacer()
-                                Button("开卷") { onLoadPaper(paper) }
-                                    .buttonStyle(.bordered)
-                                Button(role: .destructive) {
-                                    confirmDeletePaper = paper
-                                } label: {
-                                    Image(systemName: "trash")
-                                }
-                                .buttonStyle(.borderless)
-                            }
-                        }
-                    }
-                }
-
-                Section("历史做题场次") {
-                    if library.sessions.isEmpty {
-                        Text("暂无历史场次记录")
-                            .foregroundColor(AppTheme.textSecondary)
-                    } else {
-                        ForEach(library.sessions) { item in
-                            HStack {
-                                VStack(alignment: .leading, spacing: 3) {
-                                    Text(item.paperTitle ?? item.sessionId)
-                                        .font(.system(size: 13.5, weight: .semibold))
-                                    Text("\(item.mode.label) · \(item.status) · \(item.eventCount) 事件")
-                                        .font(.system(size: 11.5))
-                                        .foregroundColor(AppTheme.textSecondary)
-                                }
-                                Spacer()
-                                if item.sessionId != currentSessionId {
-                                    Button("续做") { onResumeSession(item) }
-                                        .buttonStyle(.bordered)
-                                }
-                                Button("ZIP") { onExportSessionZip(item) }
-                                    .buttonStyle(.bordered)
-                                Button(role: .destructive) {
-                                    confirmDeleteSession = item
-                                } label: {
-                                    Image(systemName: "trash")
-                                }
-                                .buttonStyle(.borderless)
-                            }
-                        }
-                    }
-                }
-
-                Section("本机离线备份与迁移") {
-                    Button("导出完整备份 (.json)", action: onExportBackup)
-                    Button("从备份文件恢复 (.json)", action: onImportBackup)
-                }
-            }
-            .navigationTitle("本地试卷库与场次")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("关闭") { dismiss() }
-                }
-            }
-            .alert("确认删除试卷？", isPresented: .constant(confirmDeletePaper != nil)) {
-                Button("取消", role: .cancel) { confirmDeletePaper = nil }
-                Button("删除", role: .destructive) {
-                    if let p = confirmDeletePaper {
-                        try? library.deletePaper(paperHash: p.paperHash)
-                    }
-                    confirmDeletePaper = nil
-                }
-            } message: {
-                Text(confirmDeletePaper?.paperTitle ?? "")
-            }
-            .alert("确认删除场次记录？", isPresented: .constant(confirmDeleteSession != nil)) {
-                Button("取消", role: .cancel) { confirmDeleteSession = nil }
-                Button("删除", role: .destructive) {
-                    if let s = confirmDeleteSession {
-                        try? library.deleteSession(sessionId: s.sessionId)
-                    }
-                    confirmDeleteSession = nil
-                }
-            } message: {
-                Text(confirmDeleteSession?.sessionId ?? "")
-            }
-        }
-    }
+    // UI 测试种子数据见 ExamWorkspaceView+V17.swift
 }
