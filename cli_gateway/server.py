@@ -17,13 +17,24 @@ import socket
 import subprocess
 import sys
 import tempfile
+
+sys.dont_write_bytecode = True
 import time
 import uuid
 from dataclasses import dataclass, field
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any, Callable, Mapping, Sequence
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, unquote, urlsplit
+
+from hub_core import (
+    HUB_VERSION,
+    MAX_SYNC_BODY_BYTES,
+    ExamPadMCPHandler,
+    HubDataStore,
+    build_openapi_schema,
+    default_hub_data_dir,
+)
 
 SUPPORTED_BACKENDS: tuple[str, ...] = ("codex", "gemini", "claude")
 BACKEND_ENV_VARS: dict[str, str] = {b: f"EXAMPAD_{b.upper()}_BIN" for b in SUPPORTED_BACKENDS}
@@ -71,6 +82,7 @@ class GatewayConfig:
     max_image_bytes: int = MAX_IMAGE_BYTES
     max_images: int = MAX_IMAGES_PER_REQUEST
     max_body_bytes: int = MAX_REQUEST_BODY_BYTES
+    data_dir: str = ""
     env: Mapping[str, str] = field(default_factory=lambda: os.environ)
 
 
@@ -303,6 +315,9 @@ class GatewayHTTPServer(ThreadingHTTPServer):
     def __init__(self, server_address: tuple[str, int], config: GatewayConfig, subprocess_runner: Callable[..., subprocess.CompletedProcess[bytes]] = subprocess.run) -> None:
         self.config = config
         self.subprocess_runner = subprocess_runner
+        resolved_data_dir = config.data_dir or config.env.get("EXAMPAD_HUB_DATA_DIR", "").strip() or default_hub_data_dir()
+        self.hub_store = HubDataStore(data_dir=resolved_data_dir)
+        self.mcp_handler = ExamPadMCPHandler(self.hub_store)
         super().__init__(server_address, GatewayRequestHandler)
 
 
@@ -314,7 +329,7 @@ class GatewayRequestHandler(BaseHTTPRequestHandler):
         safe_args = [redact_secrets(str(a), [self.server.config.token]) for a in args]
         sys.stderr.write(f"[cli_gateway] {format % tuple(safe_args)}\n")
 
-    def _send_json(self, status_code: int, payload: Mapping[str, Any]) -> None:
+    def _send_json(self, status_code: int, payload: Any) -> None:
         body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
         self.send_response(status_code)
         self.send_header("Content-Type", "application/json; charset=utf-8")
@@ -322,6 +337,37 @@ class GatewayRequestHandler(BaseHTTPRequestHandler):
         self.send_header("Cache-Control", "no-store")
         self.end_headers()
         self.wfile.write(body)
+
+    def _send_empty(self, status_code: int) -> None:
+        self.send_response(status_code)
+        self.send_header("Content-Length", "0")
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+
+    def _read_json_body(self, max_bytes: int) -> Any:
+        raw_len = self.headers.get("Content-Length")
+        if raw_len is None:
+            raise GatewayHTTPError(411, "Missing Content-Length", code="length_required")
+        try:
+            length = int(raw_len)
+        except ValueError as exc:
+            raise GatewayHTTPError(400, "Invalid Content-Length", code="invalid_content_length") from exc
+        if length <= 0 or length > max_bytes:
+            raise GatewayHTTPError(413 if length > max_bytes else 400, "Invalid request body size", code="invalid_body_size")
+        try:
+            return json.loads(self.rfile.read(length).decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+            raise GatewayHTTPError(400, f"Invalid JSON: {exc}", code="invalid_json") from exc
+
+    @staticmethod
+    def _parse_int_query(query: Mapping[str, list[str]], key: str, default: int) -> int:
+        vals = query.get(key)
+        if not vals or not vals[0].strip():
+            return default
+        try:
+            return int(vals[0].strip())
+        except ValueError as exc:
+            raise GatewayHTTPError(400, f"Query parameter '{key}' must be an integer", code="invalid_query") from exc
 
     def _send_error_json(self, err: GatewayHTTPError) -> None:
         self._send_json(err.status_code, {"error": {"message": redact_secrets(err.message, [self.server.config.token]), "type": err.error_type, "code": err.code}})
@@ -333,19 +379,86 @@ class GatewayRequestHandler(BaseHTTPRequestHandler):
 
     def do_GET(self) -> None:  # noqa: N802
         try:
-            path = urlsplit(self.path).path
-            if path != "/health":
-                raise GatewayHTTPError(404, f"Unknown path: {path}", code="not_found")
-            self._require_auth()
-            cfg = self.server.config
-            avail = list(detect_available_backends(env=cfg.env).keys())
-            self._send_json(200, {
-                "status": "ok",
-                "available_backends": avail,
-                "default_backend": pick_default_backend(avail, preferred=cfg.preferred_default_backend) or "",
-                "auth_required": cfg.auth_required,
-                "platform": platform.system().lower(),
-            })
+            parsed = urlsplit(self.path)
+            path = parsed.path
+            query = parse_qs(parsed.query, keep_blank_values=False)
+
+            if path == "/openapi.json":
+                host_hdr = (self.headers.get("Host") or "").strip()
+                proto_hdr = (self.headers.get("X-Forwarded-Proto") or "http").split(",")[0].strip() or "http"
+                server_url = f"{proto_hdr}://{host_hdr}" if host_hdr else f"http://127.0.0.1:{self.server.server_address[1]}"
+                self._send_json(200, build_openapi_schema(server_url))
+                return
+
+            if path == "/health":
+                self._require_auth()
+                cfg = self.server.config
+                avail = list(detect_available_backends(env=cfg.env).keys())
+                self._send_json(200, {
+                    "status": "ok",
+                    "hub_version": HUB_VERSION,
+                    "available_backends": avail,
+                    "default_backend": pick_default_backend(avail, preferred=cfg.preferred_default_backend) or "",
+                    "auth_required": cfg.auth_required,
+                    "platform": platform.system().lower(),
+                })
+                return
+
+            if path == "/api/v1/today":
+                self._require_auth()
+                self._send_json(200, self.server.hub_store.get_today_task())
+                return
+
+            if path == "/api/v1/dashboard":
+                self._require_auth()
+                days = self._parse_int_query(query, "days", 28)
+                self._send_json(200, self.server.hub_store.get_study_dashboard(days=days))
+                return
+
+            if path == "/api/v1/memory":
+                self._require_auth()
+                module = query.get("module", [None])[0]
+                limit = self._parse_int_query(query, "limit", 50)
+                self._send_json(200, self.server.hub_store.get_mistakes_and_memory(module=module, limit=limit))
+                return
+
+            if path == "/api/v1/sessions":
+                self._require_auth()
+                limit = self._parse_int_query(query, "limit", 20)
+                self._send_json(200, self.server.hub_store.list_sessions(limit=limit))
+                return
+
+            if path.startswith("/api/v1/sessions/"):
+                self._require_auth()
+                session_id = unquote(path[len("/api/v1/sessions/"):]).strip()
+                if not session_id:
+                    raise GatewayHTTPError(400, "Missing session_id", code="invalid_request")
+                detail = self.server.hub_store.get_session_detail(session_id=session_id)
+                if detail is None:
+                    raise GatewayHTTPError(404, f"Session '{session_id}' not found", code="not_found")
+                self._send_json(200, detail)
+                return
+
+            if path == "/api/v1/launch-link":
+                self._require_auth()
+                action = query.get("action", ["continue"])[0]
+                paper = query.get("paper", [None])[0]
+                question = query.get("question", [None])[0]
+                chat_raw = (query.get("chat", ["0"])[0] or "0").strip().lower()
+                chat = chat_raw in ("1", "true", "yes")
+                try:
+                    link_payload = self.server.hub_store.build_launch_link_payload(
+                        action=action,
+                        paper=paper,
+                        question=question,
+                        chat=chat,
+                    )
+                except ValueError as exc:
+                    raise GatewayHTTPError(400, str(exc), code="invalid_action") from exc
+                self._send_json(200, link_payload)
+                return
+
+            raise GatewayHTTPError(404, f"Unknown path: {path}", code="not_found")
         except GatewayHTTPError as err:
             self._send_error_json(err)
         except Exception as exc:  # noqa: BLE001
@@ -354,23 +467,44 @@ class GatewayRequestHandler(BaseHTTPRequestHandler):
     def do_POST(self) -> None:  # noqa: N802
         try:
             path = urlsplit(self.path).path
-            if path != "/v1/chat/completions":
-                raise GatewayHTTPError(404, f"Unknown path: {path}", code="not_found")
             self._require_auth()
             cfg = self.server.config
-            raw_len = self.headers.get("Content-Length")
-            if raw_len is None:
-                raise GatewayHTTPError(411, "Missing Content-Length", code="length_required")
-            try:
-                length = int(raw_len)
-            except ValueError as exc:
-                raise GatewayHTTPError(400, "Invalid Content-Length", code="invalid_content_length") from exc
-            if length <= 0 or length > cfg.max_body_bytes:
-                raise GatewayHTTPError(413 if length > cfg.max_body_bytes else 400, "Invalid request body size", code="invalid_body_size")
-            try:
-                payload = json.loads(self.rfile.read(length).decode("utf-8"))
-            except (UnicodeDecodeError, json.JSONDecodeError) as exc:
-                raise GatewayHTTPError(400, f"Invalid JSON: {exc}", code="invalid_json") from exc
+
+            if path == "/api/v1/sync":
+                payload = self._read_json_body(MAX_SYNC_BODY_BYTES)
+                if not isinstance(payload, Mapping):
+                    raise GatewayHTTPError(400, "JSON body must be an object", code="invalid_json")
+                result = self.server.hub_store.save_snapshot(
+                    payload,
+                    redact_fn=lambda s: redact_secrets(s, [cfg.token]),
+                )
+                self._send_json(200, result)
+                return
+
+            if path == "/mcp":
+                payload = self._read_json_body(MAX_SYNC_BODY_BYTES)
+                if isinstance(payload, list):
+                    responses = [
+                        res
+                        for item in payload
+                        if (res := self.server.mcp_handler.handle_payload(item)) is not None
+                    ]
+                    if not responses:
+                        self._send_empty(202)
+                    else:
+                        self._send_json(200, responses)
+                    return
+                res = self.server.mcp_handler.handle_payload(payload)
+                if res is None:
+                    self._send_empty(202)
+                else:
+                    self._send_json(200, res)
+                return
+
+            if path != "/v1/chat/completions":
+                raise GatewayHTTPError(404, f"Unknown path: {path}", code="not_found")
+
+            payload = self._read_json_body(cfg.max_body_bytes)
             if not isinstance(payload, Mapping):
                 raise GatewayHTTPError(400, "JSON body must be an object", code="invalid_json")
 
@@ -407,6 +541,7 @@ def resolve_gateway_config(argv: Sequence[str] | None = None, env: Mapping[str, 
     p.add_argument("--allow-no-auth", action="store_true", help="Disable auth check (trusted LAN debug only)")
     p.add_argument("--timeout", type=int, default=DEFAULT_TIMEOUT_SEC, help="CLI timeout in seconds (default 120)")
     p.add_argument("--default-backend", choices=("auto", *SUPPORTED_BACKENDS), default="auto", help="Default backend")
+    p.add_argument("--data-dir", default="", help="Hub snapshot persistence dir (or EXAMPAD_HUB_DATA_DIR)")
     args = p.parse_args(argv)
 
     auth_req = not bool(args.allow_no_auth)
@@ -414,7 +549,8 @@ def resolve_gateway_config(argv: Sequence[str] | None = None, env: Mapping[str, 
     generated = False
     if auth_req and not token:
         token, generated = secrets.token_urlsafe(24), True
-    return GatewayConfig(host=args.host, port=args.port, token=token, auth_required=auth_req, token_generated=generated, timeout_sec=max(5, int(args.timeout)), preferred_default_backend=args.default_backend, env=environ)
+    data_dir = args.data_dir.strip() or environ.get("EXAMPAD_HUB_DATA_DIR", "").strip() or default_hub_data_dir()
+    return GatewayConfig(host=args.host, port=args.port, token=token, auth_required=auth_req, token_generated=generated, timeout_sec=max(5, int(args.timeout)), preferred_default_backend=args.default_backend, data_dir=data_dir, env=environ)
 
 
 def create_server(config: GatewayConfig, subprocess_runner: Callable[..., subprocess.CompletedProcess[bytes]] = subprocess.run) -> GatewayHTTPServer:
@@ -437,8 +573,19 @@ def main(argv: Sequence[str] | None = None) -> int:
     avail = detect_available_backends(env=cfg.env)
     srv = create_server(cfg)
     ip = _guess_lan_ipv4() if cfg.host == "0.0.0.0" else cfg.host
+    bound_port = srv.server_address[1]
     auth_desc = f"Random token (printed once): {cfg.token}" if cfg.token_generated else ("Enabled" if cfg.auth_required else "Disabled (--allow-no-auth)")
-    print(f"=== ExamPad CLI Gateway ===\nListen: http://{cfg.host}:{srv.server_address[1]}\niPad  : http://{ip}:{srv.server_address[1]}\nCLIs  : {', '.join(avail) or 'none'}\nAuth  : {auth_desc}", flush=True)
+    print(
+        f"=== ExamPad Hub Gateway ===\n"
+        f"Listen  : http://{cfg.host}:{bound_port}\n"
+        f"iPad    : http://{ip}:{bound_port}\n"
+        f"MCP     : http://{ip}:{bound_port}/mcp\n"
+        f"OpenAPI : http://{ip}:{bound_port}/openapi.json\n"
+        f"DataDir : {srv.hub_store.data_dir}\n"
+        f"CLIs    : {', '.join(avail) or 'none'}\n"
+        f"Auth    : {auth_desc}",
+        flush=True,
+    )
     try:
         srv.serve_forever()
     except KeyboardInterrupt:
