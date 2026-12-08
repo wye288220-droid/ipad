@@ -24,6 +24,7 @@ import uuid
 from dataclasses import dataclass, field
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 from typing import Any, Callable, Mapping, Sequence
 from urllib.parse import parse_qs, unquote, urlsplit
 
@@ -35,6 +36,7 @@ from hub_core import (
     build_openapi_schema,
     default_hub_data_dir,
 )
+from question_bank import XingceQuestionBank
 
 SUPPORTED_BACKENDS: tuple[str, ...] = ("codex", "gemini", "claude")
 BACKEND_ENV_VARS: dict[str, str] = {b: f"EXAMPAD_{b.upper()}_BIN" for b in SUPPORTED_BACKENDS}
@@ -83,6 +85,7 @@ class GatewayConfig:
     max_images: int = MAX_IMAGES_PER_REQUEST
     max_body_bytes: int = MAX_REQUEST_BODY_BYTES
     data_dir: str = ""
+    question_bank_dir: str = ""
     env: Mapping[str, str] = field(default_factory=lambda: os.environ)
 
 
@@ -316,8 +319,13 @@ class GatewayHTTPServer(ThreadingHTTPServer):
         self.config = config
         self.subprocess_runner = subprocess_runner
         resolved_data_dir = config.data_dir or config.env.get("EXAMPAD_HUB_DATA_DIR", "").strip() or default_hub_data_dir()
+        resolved_qb_dir = config.question_bank_dir or config.env.get("EXAMPAD_QUESTION_BANK_DIR", "").strip()
         self.hub_store = HubDataStore(data_dir=resolved_data_dir)
-        self.mcp_handler = ExamPadMCPHandler(self.hub_store)
+        self.question_bank = XingceQuestionBank(
+            root_dir=resolved_qb_dir or None,
+            cache_path=Path(resolved_data_dir) / "question_bank_index.json",
+        )
+        self.mcp_handler = ExamPadMCPHandler(self.hub_store, question_bank=self.question_bank)
         super().__init__(server_address, GatewayRequestHandler)
 
 
@@ -458,6 +466,11 @@ class GatewayRequestHandler(BaseHTTPRequestHandler):
                 self._send_json(200, link_payload)
                 return
 
+            if path == "/api/v1/question-bank/stats":
+                self._require_auth()
+                self._send_json(200, self.server.question_bank.get_stats())
+                return
+
             raise GatewayHTTPError(404, f"Unknown path: {path}", code="not_found")
         except GatewayHTTPError as err:
             self._send_error_json(err)
@@ -501,6 +514,32 @@ class GatewayRequestHandler(BaseHTTPRequestHandler):
                     self._send_json(200, res)
                 return
 
+            if path == "/api/v1/question-bank/similar":
+                payload = self._read_json_body(MAX_SYNC_BODY_BYTES)
+                if not isinstance(payload, Mapping):
+                    raise GatewayHTTPError(400, "JSON body must be an object", code="invalid_json")
+                raw_mod = payload.get("module")
+                raw_qtype = payload.get("question_type")
+                raw_kw = payload.get("keywords")
+                raw_ex = payload.get("exclude_qids")
+                raw_count = payload.get("count", 3)
+                try:
+                    count_val = int(raw_count)
+                except (TypeError, ValueError) as exc:
+                    raise GatewayHTTPError(400, "Field 'count' must be an integer", code="invalid_request") from exc
+                raw_img = payload.get("include_images", True)
+                include_images = raw_img if isinstance(raw_img, bool) else str(raw_img).strip().lower() in ("1", "true", "yes")
+                result = self.server.question_bank.find_similar(
+                    module=str(raw_mod) if raw_mod is not None else None,
+                    question_type=str(raw_qtype) if raw_qtype is not None else None,
+                    keywords=[str(k) for k in raw_kw] if isinstance(raw_kw, list) else None,
+                    exclude_qids=[str(x) for x in raw_ex] if isinstance(raw_ex, list) else None,
+                    count=count_val,
+                    include_images=include_images,
+                )
+                self._send_json(200, result)
+                return
+
             if path != "/v1/chat/completions":
                 raise GatewayHTTPError(404, f"Unknown path: {path}", code="not_found")
 
@@ -542,6 +581,7 @@ def resolve_gateway_config(argv: Sequence[str] | None = None, env: Mapping[str, 
     p.add_argument("--timeout", type=int, default=DEFAULT_TIMEOUT_SEC, help="CLI timeout in seconds (default 120)")
     p.add_argument("--default-backend", choices=("auto", *SUPPORTED_BACKENDS), default="auto", help="Default backend")
     p.add_argument("--data-dir", default="", help="Hub snapshot persistence dir (or EXAMPAD_HUB_DATA_DIR)")
+    p.add_argument("--question-bank-dir", default="", help="Local ERRRC/xingcezhenti dir (or EXAMPAD_QUESTION_BANK_DIR)")
     args = p.parse_args(argv)
 
     auth_req = not bool(args.allow_no_auth)
@@ -550,7 +590,8 @@ def resolve_gateway_config(argv: Sequence[str] | None = None, env: Mapping[str, 
     if auth_req and not token:
         token, generated = secrets.token_urlsafe(24), True
     data_dir = args.data_dir.strip() or environ.get("EXAMPAD_HUB_DATA_DIR", "").strip() or default_hub_data_dir()
-    return GatewayConfig(host=args.host, port=args.port, token=token, auth_required=auth_req, token_generated=generated, timeout_sec=max(5, int(args.timeout)), preferred_default_backend=args.default_backend, data_dir=data_dir, env=environ)
+    qb_dir = args.question_bank_dir.strip() or environ.get("EXAMPAD_QUESTION_BANK_DIR", "").strip()
+    return GatewayConfig(host=args.host, port=args.port, token=token, auth_required=auth_req, token_generated=generated, timeout_sec=max(5, int(args.timeout)), preferred_default_backend=args.default_backend, data_dir=data_dir, question_bank_dir=qb_dir, env=environ)
 
 
 def create_server(config: GatewayConfig, subprocess_runner: Callable[..., subprocess.CompletedProcess[bytes]] = subprocess.run) -> GatewayHTTPServer:
@@ -575,6 +616,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     ip = _guess_lan_ipv4() if cfg.host == "0.0.0.0" else cfg.host
     bound_port = srv.server_address[1]
     auth_desc = f"Random token (printed once): {cfg.token}" if cfg.token_generated else ("Enabled" if cfg.auth_required else "Disabled (--allow-no-auth)")
+    qb_stats = srv.question_bank.get_stats()
+    qb_desc = (
+        f"Loaded {qb_stats['total_questions']} questions ({qb_stats['total_papers']} papers)"
+        if qb_stats["available"]
+        else "Not mounted (pass --question-bank-dir or EXAMPAD_QUESTION_BANK_DIR)"
+    )
     print(
         f"=== ExamPad Hub Gateway ===\n"
         f"Listen  : http://{cfg.host}:{bound_port}\n"
@@ -582,6 +629,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         f"MCP     : http://{ip}:{bound_port}/mcp\n"
         f"OpenAPI : http://{ip}:{bound_port}/openapi.json\n"
         f"DataDir : {srv.hub_store.data_dir}\n"
+        f"QBank   : {qb_desc}\n"
         f"CLIs    : {', '.join(avail) or 'none'}\n"
         f"Auth    : {auth_desc}",
         flush=True,
