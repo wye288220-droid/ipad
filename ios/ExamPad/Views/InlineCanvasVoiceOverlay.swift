@@ -96,7 +96,7 @@ public struct InlineCanvasVoiceOverlay: View {
                     .frame(width: 8, height: 8)
                 Image(systemName: isRecording ? "waveform" : "mic.fill")
                     .font(.system(size: 13.5, weight: .semibold))
-                Text(isRecording ? "录音中…" : "🎙 语音复盘")
+                Text(isRecording ? "录音中…" : "语音复盘")
                     .font(.system(size: 13, weight: .semibold))
             }
             .foregroundColor(isRecording ? .white : palette.activeFg)
