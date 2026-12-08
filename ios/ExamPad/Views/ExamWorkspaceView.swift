@@ -21,19 +21,31 @@ public struct BinaryExportDocument: FileDocument {
     }
 }
 
-/// 三段式绝对固定工作区（顶栏 40pt*scale + 中间可分屏画布舞台 + 底栏 50pt*scale，任何状态下 0pt 位移）
+/// 瞬时按压样式（无默认延迟动画，保证 120Hz 笔触切换即点即切）
+private struct InstantDockButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(configuration.isPressed ? 0.96 : 1.0)
+            .opacity(configuration.isPressed ? 0.85 : 1.0)
+    }
+}
+
+/// 三段式工作区（顶栏 40pt*scale + 中间可分屏画布舞台 + 底部高热区笔具条，任何状态下 0pt 位移）
 public struct ExamWorkspaceView: View {
+    private static let hapticGenerator = UIImpactFeedbackGenerator(style: .light)
+
     @ObservedObject public var store: SessionStore
     @ObservedObject public var library: PaperLibrary
     @ObservedObject public var themeSettings: ThemeSettings
+    @ObservedObject public var memoryStore: LearningMemoryStore
+    @ObservedObject public var reportStore: AIReportStore
+    public var onExitWorkspace: (() -> Void)?
 
-    @StateObject private var reportStore = AIReportStore()
-    @StateObject private var memoryStore = LearningMemoryStore()
     @State private var uiScalePreset: UIScalePreset = UIScalePreset.loadSaved()
     @State private var seamlessMerge: Bool = SeamlessMergeSettings.isEnabled()
     @State private var activeTool: WorkspaceTool = .fine
     @State private var boldColorHex: String = CanvasConstants.boldPaletteHex[0]
-    @State private var pencilOnly: Bool = true
+    @State private var pencilOnly: Bool = PencilOnlySettings.isEnabled()
     @State private var viewport: CanvasViewport = CanvasViewport()
     @State private var fitTrigger: Int = 0
     @State private var zoomAdjustTrigger: Int = 0
@@ -77,10 +89,20 @@ public struct ExamWorkspaceView: View {
     @State private var selectedModeDraft: ExamMode = .strictExam
     @State private var selectedMinutesDraft: Int = 120
 
-    public init(store: SessionStore, library: PaperLibrary, themeSettings: ThemeSettings) {
+    public init(
+        store: SessionStore,
+        library: PaperLibrary,
+        themeSettings: ThemeSettings,
+        memoryStore: LearningMemoryStore,
+        reportStore: AIReportStore,
+        onExitWorkspace: (() -> Void)? = nil
+    ) {
         self.store = store
         self.library = library
         self.themeSettings = themeSettings
+        self.memoryStore = memoryStore
+        self.reportStore = reportStore
+        self.onExitWorkspace = onExitWorkspace
     }
 
     private var palette: ThemePalette {
@@ -146,7 +168,11 @@ public struct ExamWorkspaceView: View {
         }
         .background(palette.canvasBg.ignoresSafeArea())
         .onAppear {
+            Self.hapticGenerator.prepare()
             setupLifecycle()
+        }
+        .onChange(of: pencilOnly) { _, newValue in
+            PencilOnlySettings.setEnabled(newValue)
         }
         .onDisappear {
             clockTickTimer?.invalidate()
@@ -251,31 +277,60 @@ public struct ExamWorkspaceView: View {
 
         return HStack(spacing: 8) {
             HStack(spacing: 2) {
-                topButton(
-                    icon: .importDoc,
-                    label: "导入",
-                    isActive: false,
-                    iconSize: iconSize,
-                    fixedWidth: 58.0 * scale,
-                    height: btnHeight,
-                    fontSize: fontSize,
-                    scale: scale
-                ) {
-                    showPdfImporter = true
-                }
-                hairlineSep(scale: scale)
-                topButton(
-                    icon: .library,
-                    label: "试卷库",
-                    isActive: false,
-                    iconSize: iconSize,
-                    fixedWidth: 72.0 * scale,
-                    height: btnHeight,
-                    fontSize: fontSize,
-                    scale: scale
-                ) {
-                    library.reload()
-                    showLibrarySheet = true
+                if let onExitWorkspace {
+                    Button {
+                        Self.hapticGenerator.impactOccurred()
+                        store.flush(force: true)
+                        saveCurrentSessionToLibrary()
+                        library.reload()
+                        onExitWorkspace()
+                    } label: {
+                        HStack(spacing: 4.0 * scale) {
+                            Image(systemName: "chevron.left")
+                                .font(.system(size: max(11.5, 12.0 * scale), weight: .semibold))
+                            Text("返回")
+                                .font(.system(size: max(12.0, fontSize), weight: .semibold))
+                                .lineLimit(1)
+                        }
+                        .foregroundColor(palette.textPrimary)
+                        .frame(width: max(66.0, 72.0 * scale), height: max(30.0, btnHeight))
+                        .background(palette.muted)
+                        .cornerRadius(AppTheme.innerRadius)
+                        .overlay(
+                            RoundedRectangle(cornerRadius: AppTheme.innerRadius)
+                                .stroke(palette.border, lineWidth: 1)
+                        )
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(InstantDockButtonStyle())
+                    .accessibilityLabel("返回")
+                } else {
+                    topButton(
+                        icon: .importDoc,
+                        label: "导入",
+                        isActive: false,
+                        iconSize: iconSize,
+                        fixedWidth: 58.0 * scale,
+                        height: btnHeight,
+                        fontSize: fontSize,
+                        scale: scale
+                    ) {
+                        showPdfImporter = true
+                    }
+                    hairlineSep(scale: scale)
+                    topButton(
+                        icon: .library,
+                        label: "试卷库",
+                        isActive: false,
+                        iconSize: iconSize,
+                        fixedWidth: 72.0 * scale,
+                        height: btnHeight,
+                        fontSize: fontSize,
+                        scale: scale
+                    ) {
+                        library.reload()
+                        showLibrarySheet = true
+                    }
                 }
             }
 
@@ -572,29 +627,16 @@ public struct ExamWorkspaceView: View {
         }
     }
 
-    // MARK: - 底部固定笔具条（严格居中固定排列 + 常驻粗笔三色点）
+    // MARK: - 底部固定笔具条（已彻底移除「拖动」按钮，HIG 大热区 + 18pt 大色点 + 触感反馈）
     private func penDockBar(scale: CGFloat) -> some View {
-        let iconSize = AppTheme.dockIconSize(scale: scale)
-        let btnW = 46.0 * scale
-        let btnH = 40.0 * scale
-        let fontSize = 10.5 * scale
+        let iconSize = max(20.0, AppTheme.dockIconSize(scale: scale))
+        let btnW = max(54.0, 58.0 * scale)
+        let btnH = max(44.0, 48.0 * scale)
+        let fontSize = max(10.5, 11.0 * scale)
 
         return HStack(spacing: 0) {
             Spacer(minLength: 4)
-            HStack(spacing: 3.0 * scale) {
-                dockButton(
-                    icon: .hand,
-                    label: "拖动",
-                    isActive: activeTool == .hand,
-                    tipColor: nil,
-                    iconSize: iconSize,
-                    width: btnW,
-                    height: btnH,
-                    fontSize: fontSize
-                ) {
-                    activeTool = .hand
-                }
-
+            HStack(spacing: 6.0 * scale) {
                 dockButton(
                     icon: .finePen,
                     label: "细笔",
@@ -606,9 +648,10 @@ public struct ExamWorkspaceView: View {
                     fontSize: fontSize
                 ) {
                     activeTool = .fine
+                    Self.hapticGenerator.impactOccurred()
                 }
 
-                HStack(spacing: 4) {
+                HStack(spacing: 6) {
                     dockButton(
                         icon: .boldPen,
                         label: "粗笔",
@@ -620,31 +663,37 @@ public struct ExamWorkspaceView: View {
                         fontSize: fontSize
                     ) {
                         activeTool = .bold
+                        Self.hapticGenerator.impactOccurred()
                     }
 
-                    HStack(spacing: 4) {
+                    HStack(spacing: 2) {
                         ForEach(Array(CanvasConstants.boldPaletteHex.enumerated()), id: \.offset) { idx, canonicalHex in
                             let displayHex = palette.boldPaletteHex[idx]
+                            let isSelectedColor = (boldColorHex == canonicalHex)
                             Button {
                                 boldColorHex = canonicalHex
                                 activeTool = .bold
+                                Self.hapticGenerator.impactOccurred()
                             } label: {
                                 Circle()
                                     .fill(Color(hex: displayHex))
-                                    .frame(width: 12, height: 12)
+                                    .frame(width: 18, height: 18)
                                     .overlay(Circle().stroke(palette.surface, lineWidth: 1.5))
                                     .overlay(
                                         Circle().stroke(
-                                            boldColorHex == canonicalHex ? palette.activeBg : palette.border,
-                                            lineWidth: boldColorHex == canonicalHex ? 1.5 : 1
+                                            isSelectedColor ? palette.activeBg : palette.border,
+                                            lineWidth: isSelectedColor ? 2.0 : 1.0
                                         )
                                     )
+                                    .frame(width: 34, height: 40)
+                                    .contentShape(Rectangle())
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(InstantDockButtonStyle())
+                            .accessibilityLabel(idx == 0 ? "粗笔蓝色" : (idx == 1 ? "粗笔红色" : "粗笔主墨色"))
                         }
                     }
-                    .padding(.horizontal, 5)
-                    .padding(.vertical, 4)
+                    .padding(.horizontal, 4)
+                    .padding(.vertical, 2)
                     .background(palette.muted)
                     .cornerRadius(AppTheme.innerRadius)
                     .overlay(
@@ -664,6 +713,7 @@ public struct ExamWorkspaceView: View {
                     fontSize: fontSize
                 ) {
                     activeTool = .highlighter
+                    Self.hapticGenerator.impactOccurred()
                 }
 
                 dockButton(
@@ -677,11 +727,12 @@ public struct ExamWorkspaceView: View {
                     fontSize: fontSize
                 ) {
                     activeTool = .eraser
+                    Self.hapticGenerator.impactOccurred()
                 }
 
                 Rectangle()
                     .fill(palette.border)
-                    .frame(width: 1, height: 26.0 * scale)
+                    .frame(width: 1, height: 28.0 * scale)
                     .padding(.horizontal, 2.0 * scale)
 
                 dockButton(
@@ -694,6 +745,7 @@ public struct ExamWorkspaceView: View {
                     height: btnH,
                     fontSize: fontSize
                 ) {
+                    Self.hapticGenerator.impactOccurred()
                     let res = store.undo()
                     if res.isOK {
                         store.flush(force: false)
@@ -706,7 +758,8 @@ public struct ExamWorkspaceView: View {
             Spacer(minLength: 4)
         }
         .frame(height: AppTheme.bottomBarHeight(scale: scale))
-        .background(palette.surface)
+        .padding(.bottom, 2)
+        .background(palette.surface.ignoresSafeArea(edges: .bottom))
         .overlay(Rectangle().frame(height: 1).foregroundColor(palette.border), alignment: .top)
     }
 
@@ -1001,19 +1054,22 @@ public struct ExamWorkspaceView: View {
         fontSize: CGFloat,
         action: @escaping () -> Void
     ) -> some View {
-        Button(action: action) {
+        let minW = max(54.0, width)
+        let minH = max(44.0, height)
+        return Button(action: action) {
             ZStack(alignment: .topTrailing) {
                 VStack(spacing: 2) {
                     HugeIconView(icon, size: iconSize)
                     Text(label)
                         .font(.system(size: fontSize, weight: isActive ? .semibold : .medium))
+                        .lineLimit(1)
                 }
-                .frame(minWidth: width, minHeight: height, maxHeight: height)
+                .frame(minWidth: minW, minHeight: minH, maxHeight: minH)
 
                 if let tipColor {
                     Circle()
                         .fill(tipColor)
-                        .frame(width: 5, height: 5)
+                        .frame(width: 6, height: 6)
                         .overlay(Circle().stroke(palette.surface.opacity(0.85), lineWidth: 1))
                         .padding(4)
                 }
@@ -1021,8 +1077,9 @@ public struct ExamWorkspaceView: View {
             .foregroundColor(isActive ? palette.activeFg : palette.textPrimary)
             .background(isActive ? palette.activeBg : Color.clear)
             .cornerRadius(AppTheme.innerRadius)
+            .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(InstantDockButtonStyle())
     }
 
     private func hairlineSep(scale: CGFloat) -> some View {
@@ -1076,11 +1133,22 @@ public struct ExamWorkspaceView: View {
 
     // MARK: - 业务与文件导入导出逻辑
     private func setupLifecycle() {
+        aiReviewConfig = AIReviewConfig.loadSaved()
+        pencilOnly = PencilOnlySettings.isEnabled()
+        seamlessMerge = SeamlessMergeSettings.isEnabled()
+        selectedModeDraft = store.mode
+        tickClock()
+
         clockTickTimer?.invalidate()
         clockTickTimer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { _ in
             Task { @MainActor in
                 tickClock()
             }
+        }
+
+        if store.loadedPDF != nil {
+            fitTrigger += 1
+            return
         }
 
         if let pending = SessionStore.hasPendingRecovery(persistence: store.persistence),
