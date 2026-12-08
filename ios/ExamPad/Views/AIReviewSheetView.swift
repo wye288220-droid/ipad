@@ -32,15 +32,6 @@ public struct AIReviewSheetView: View {
     @State private var config: AIReviewConfig = AIReviewConfig.loadSaved()
     @State private var selectedQuestionScope: String = "ALL"
 
-    @State private var apiKeyDraft: String = ""
-    @State private var keySavedForCurrentProvider: Bool = false
-    @State private var gatewayTokenDraft: String = ""
-    @State private var gatewayTokenSaved: Bool = false
-
-    @State private var isTestingConnection: Bool = false
-    @State private var isTestingGateway: Bool = false
-    @State private var settingsFeedback: String?
-
     @State private var renderedPages: [RenderedOverlayPage] = []
     @State private var summary: ExamAnalyticsSummary?
 
@@ -82,6 +73,10 @@ public struct AIReviewSheetView: View {
         selectedQuestionScope == "ALL" ? .fullSession : .singleQuestion(selectedQuestionScope)
     }
 
+    private var keySavedForCurrentProvider: Bool {
+        keychain.hasKey(for: config.apiProvider)
+    }
+
     public var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
@@ -118,8 +113,6 @@ public struct AIReviewSheetView: View {
         .preferredColorScheme(themeSettings.theme == .dark ? .dark : .light)
         .onAppear {
             config = AIReviewConfig.loadSaved()
-            keySavedForCurrentProvider = keychain.hasKey(for: config.apiProvider)
-            gatewayTokenSaved = keychain.hasGatewayToken()
             customNotesDraft = memoryStore.userCustomNotes
             recomputeAnalyticsAndPreviews()
         }
@@ -147,9 +140,6 @@ public struct AIReviewSheetView: View {
                 let isSelected = selectedTab == tab
                 Button {
                     selectedTab = tab
-                    if tab == .memory {
-                        customNotesDraft = memoryStore.userCustomNotes
-                    }
                 } label: {
                     Text(tab.label)
                         .font(.system(size: 13, weight: isSelected ? .semibold : .medium))
@@ -747,321 +737,13 @@ public struct AIReviewSheetView: View {
         }
     }
 
-    // MARK: - Tab 3: 接口设置（双栏紧凑布局：左 CLI 订阅网关 + 右 API 直连，一屏全显无裁切）
+    // MARK: - Tab 3: 接口设置（复用共享三通道配置面板）
     private var settingsTabBody: some View {
-        GeometryReader { geo in
-            let hPad: CGFloat = 14
-            let spacing: CGFloat = 10
-            let contentW = max(320, geo.size.width - hPad * 2)
-            let colW = ((contentW - spacing) * 0.5).rounded(.down)
-            let rightW = max(140, contentW - spacing - colW)
-
-            ScrollView {
-                VStack(alignment: .leading, spacing: 10) {
-                    // 顶排：默认复盘通道 + 长停笔阈值
-                    HStack(spacing: 10) {
-                        VStack(alignment: .leading, spacing: 5) {
-                            Text("默认工作通道")
-                                .font(.system(size: 11, weight: .semibold))
-                                .foregroundColor(palette.textSecondary)
-                            HStack(spacing: 6) {
-                                ForEach(AIReviewMode.allCases) { mode in
-                                    let isSelected = config.preferredMode == mode
-                                    Button {
-                                        config.preferredMode = mode
-                                        config.save()
-                                    } label: {
-                                        Text(mode.shortLabel)
-                                            .font(.system(size: 11.5, weight: isSelected ? .semibold : .medium))
-                                            .lineLimit(1)
-                                            .frame(maxWidth: .infinity)
-                                            .padding(.vertical, 6)
-                                            .foregroundColor(isSelected ? palette.activeFg : palette.textPrimary)
-                                            .background(isSelected ? palette.activeBg : palette.muted)
-                                            .cornerRadius(AppTheme.innerRadius)
-                                    }
-                                    .buttonStyle(.plain)
-                                }
-                            }
-                        }
-                        .frame(maxWidth: .infinity)
-
-                        VStack(alignment: .leading, spacing: 5) {
-                            Text("长停笔判定阈值")
-                                .font(.system(size: 11, weight: .semibold))
-                                .foregroundColor(palette.textSecondary)
-                            HStack(spacing: 5) {
-                                ForEach(AIReviewConfig.allowedPauseThresholds, id: \.self) { sec in
-                                    let isSelected = config.pauseThresholdSec == sec
-                                    Button {
-                                        config.pauseThresholdSec = sec
-                                        config.save()
-                                    } label: {
-                                        Text("\(sec)s")
-                                            .font(.system(size: 11.5, weight: isSelected ? .semibold : .medium))
-                                            .monospacedDigit()
-                                            .frame(width: 44)
-                                            .padding(.vertical, 6)
-                                            .foregroundColor(isSelected ? palette.activeFg : palette.textPrimary)
-                                            .background(isSelected ? palette.activeBg : palette.muted)
-                                            .cornerRadius(AppTheme.innerRadius)
-                                    }
-                                    .buttonStyle(.plain)
-                                }
-                            }
-                        }
-                    }
-                    .padding(10)
-                    .background(palette.surface)
-                    .cornerRadius(AppTheme.outerRadius)
-                    .overlay(RoundedRectangle(cornerRadius: AppTheme.outerRadius).stroke(palette.border, lineWidth: 1))
-
-                    // 中排双栏：左 CLI 订阅网关直连 / 右 API 直连
-                    HStack(alignment: .top, spacing: spacing) {
-                        cliGatewaySettingsCard
-                            .frame(width: colW, alignment: .topLeading)
-                        apiDirectSettingsCard
-                            .frame(width: rightW, alignment: .topLeading)
-                    }
-
-                    if let settingsFeedback {
-                        statusBanner(settingsFeedback, isError: settingsFeedback.contains("失败") || settingsFeedback.contains("未配置"))
-                    }
-                }
-                .padding(.horizontal, hPad)
+        ScrollView {
+            AIConfigEditorView(config: $config, palette: palette, sideBySideThreshold: 560)
+                .padding(.horizontal, 14)
                 .padding(.vertical, 10)
-            }
         }
-    }
-
-    private var cliGatewaySettingsCard: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                Text("CLI 订阅网关直连")
-                    .font(.system(size: 12.5, weight: .semibold))
-                    .foregroundColor(palette.textPrimary)
-                Spacer()
-                Text(gatewayTokenSaved ? "钥匙串已存口令" : "无口令/可选")
-                    .font(.system(size: 10.5, weight: .medium))
-                    .foregroundColor(palette.textSecondary)
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 2)
-                    .background(palette.muted)
-                    .cornerRadius(4)
-            }
-
-            Text("本机 / 云主机跑 cli_gateway 直调订阅 CLI")
-                .font(.system(size: 10.5))
-                .foregroundColor(palette.textSecondary)
-                .lineLimit(1)
-
-            labeledField(title: "Gateway URL", text: $config.gatewayURL, placeholder: AIReviewConfig.defaultGatewayURL)
-
-            VStack(alignment: .leading, spacing: 4) {
-                Text("CLI 后端")
-                    .font(.system(size: 11, weight: .medium))
-                    .foregroundColor(palette.textSecondary)
-                HStack(spacing: 5) {
-                    ForEach(CLIBackendPreset.allCases) { backend in
-                        let isSelected = config.cliBackend == backend
-                        Button {
-                            config.cliBackend = backend
-                        } label: {
-                            Text(backend.label)
-                                .font(.system(size: 11.5, weight: isSelected ? .semibold : .medium))
-                                .frame(maxWidth: .infinity)
-                                .padding(.vertical, 6)
-                                .foregroundColor(isSelected ? palette.activeFg : palette.textPrimary)
-                                .background(isSelected ? palette.activeBg : palette.muted)
-                                .cornerRadius(AppTheme.innerRadius)
-                        }
-                        .buttonStyle(.plain)
-                    }
-                }
-            }
-
-            VStack(alignment: .leading, spacing: 4) {
-                Text("访问口令 (Keychain: provider.cliGateway)")
-                    .font(.system(size: 11, weight: .medium))
-                    .foregroundColor(palette.textSecondary)
-                HStack(spacing: 6) {
-                    SecureField(
-                        gatewayTokenSaved ? "已存口令（留空沿用）" : "Bearer Token（若网关开启校验）",
-                        text: $gatewayTokenDraft
-                    )
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled(true)
-                    .font(.system(size: 12.5))
-                    .foregroundColor(palette.textPrimary)
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 7)
-                    .background(palette.muted)
-                    .cornerRadius(AppTheme.innerRadius)
-                    .overlay(RoundedRectangle(cornerRadius: AppTheme.innerRadius).stroke(palette.border, lineWidth: 1))
-
-                    if gatewayTokenSaved {
-                        Button("清除") {
-                            try? keychain.deleteGatewayToken()
-                            gatewayTokenSaved = false
-                            gatewayTokenDraft = ""
-                            settingsFeedback = "已移除 CLI 网关访问口令"
-                        }
-                        .font(.system(size: 11.5, weight: .medium))
-                        .foregroundColor(AppTheme.destructive)
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 7)
-                        .background(palette.muted)
-                        .cornerRadius(AppTheme.innerRadius)
-                    }
-                }
-            }
-
-            HStack(spacing: 8) {
-                Button {
-                    saveGatewayConfiguration()
-                } label: {
-                    let active = config.preferredMode == .cliGateway
-                    Text("保存网关配置")
-                        .font(.system(size: 12, weight: .semibold))
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 8)
-                        .foregroundColor(active ? palette.activeFg : palette.textPrimary)
-                        .background(active ? palette.activeBg : palette.muted)
-                        .cornerRadius(AppTheme.innerRadius)
-                        .overlay(RoundedRectangle(cornerRadius: AppTheme.innerRadius).stroke(active ? Color.clear : palette.border, lineWidth: 1))
-                }
-                .buttonStyle(.plain)
-
-                Button {
-                    testGatewayHealth()
-                } label: {
-                    Text(isTestingGateway ? "检测中..." : "测试 /health")
-                        .font(.system(size: 12, weight: .medium))
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 8)
-                        .foregroundColor(palette.textPrimary)
-                        .background(palette.muted)
-                        .cornerRadius(AppTheme.innerRadius)
-                        .overlay(RoundedRectangle(cornerRadius: AppTheme.innerRadius).stroke(palette.border, lineWidth: 1))
-                }
-                .buttonStyle(.plain)
-                .disabled(isTestingGateway)
-            }
-        }
-        .padding(11)
-        .background(palette.surface)
-        .cornerRadius(AppTheme.outerRadius)
-        .overlay(RoundedRectangle(cornerRadius: AppTheme.outerRadius).stroke(config.preferredMode == .cliGateway ? palette.activeBg : palette.border, lineWidth: config.preferredMode == .cliGateway ? 1.5 : 1))
-    }
-
-    private var apiDirectSettingsCard: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                Text("API 直连（独立运行）")
-                    .font(.system(size: 12.5, weight: .semibold))
-                    .foregroundColor(palette.textPrimary)
-                Spacer()
-                if keySavedForCurrentProvider {
-                    Text("钥匙串已存 Key")
-                        .font(.system(size: 10.5, weight: .semibold))
-                        .foregroundColor(palette.activeFg)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 2)
-                        .background(palette.activeBg)
-                        .cornerRadius(4)
-                }
-            }
-
-            HStack(spacing: 6) {
-                ForEach(AIAPIProvider.allCases) { provider in
-                    let isSelected = config.apiProvider == provider
-                    Button {
-                        switchProvider(to: provider)
-                    } label: {
-                        Text(provider.label)
-                            .font(.system(size: 11.5, weight: isSelected ? .semibold : .medium))
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 6)
-                            .foregroundColor(isSelected ? palette.activeFg : palette.textPrimary)
-                            .background(isSelected ? palette.activeBg : palette.muted)
-                            .cornerRadius(AppTheme.innerRadius)
-                    }
-                    .buttonStyle(.plain)
-                }
-            }
-
-            labeledField(title: "Base URL", text: $config.baseURL, placeholder: config.apiProvider.defaultBaseURL)
-            labeledField(title: "模型名称 (Model)", text: $config.model, placeholder: config.apiProvider.defaultModel)
-
-            VStack(alignment: .leading, spacing: 4) {
-                Text("API Key（Keychain 隔离加密存储）")
-                    .font(.system(size: 11, weight: .medium))
-                    .foregroundColor(palette.textSecondary)
-                HStack(spacing: 6) {
-                    SecureField(
-                        keySavedForCurrentProvider ? "已保存（留空沿用）" : "sk-... / AIza...",
-                        text: $apiKeyDraft
-                    )
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled(true)
-                    .font(.system(size: 12.5))
-                    .foregroundColor(palette.textPrimary)
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 7)
-                    .background(palette.muted)
-                    .cornerRadius(AppTheme.innerRadius)
-                    .overlay(RoundedRectangle(cornerRadius: AppTheme.innerRadius).stroke(palette.border, lineWidth: 1))
-
-                    if keySavedForCurrentProvider {
-                        Button("清除") {
-                            clearCurrentAPIKey()
-                        }
-                        .font(.system(size: 11.5, weight: .medium))
-                        .foregroundColor(AppTheme.destructive)
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 7)
-                        .background(palette.muted)
-                        .cornerRadius(AppTheme.innerRadius)
-                    }
-                }
-            }
-
-            HStack(spacing: 8) {
-                Button {
-                    saveConfiguration()
-                } label: {
-                    let active = config.preferredMode == .apiDirect
-                    Text("保存 API 配置")
-                        .font(.system(size: 12, weight: .semibold))
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 8)
-                        .foregroundColor(active ? palette.activeFg : palette.textPrimary)
-                        .background(active ? palette.activeBg : palette.muted)
-                        .cornerRadius(AppTheme.innerRadius)
-                        .overlay(RoundedRectangle(cornerRadius: AppTheme.innerRadius).stroke(active ? Color.clear : palette.border, lineWidth: 1))
-                }
-                .buttonStyle(.plain)
-
-                Button {
-                    testAPIConnection()
-                } label: {
-                    Text(isTestingConnection ? "测试中..." : "测试连接")
-                        .font(.system(size: 12, weight: .medium))
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 8)
-                        .foregroundColor(palette.textPrimary)
-                        .background(palette.muted)
-                        .cornerRadius(AppTheme.innerRadius)
-                        .overlay(RoundedRectangle(cornerRadius: AppTheme.innerRadius).stroke(palette.border, lineWidth: 1))
-                }
-                .buttonStyle(.plain)
-                .disabled(isTestingConnection)
-            }
-        }
-        .padding(11)
-        .background(palette.surface)
-        .cornerRadius(AppTheme.outerRadius)
-        .overlay(RoundedRectangle(cornerRadius: AppTheme.outerRadius).stroke(config.preferredMode == .apiDirect ? palette.activeBg : palette.border, lineWidth: config.preferredMode == .apiDirect ? 1.5 : 1))
     }
 
     // MARK: - Tab 4: 历史报告
@@ -1152,24 +834,6 @@ public struct AIReviewSheetView: View {
     }
 
     // MARK: - 辅助视图与弹窗
-    private func labeledField(title: String, text: Binding<String>, placeholder: String) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(title)
-                .font(.system(size: 11, weight: .medium))
-                .foregroundColor(palette.textSecondary)
-            TextField(placeholder, text: text)
-                .textInputAutocapitalization(.never)
-                .autocorrectionDisabled(true)
-                .font(.system(size: 12.5))
-                .foregroundColor(palette.textPrimary)
-                .padding(.horizontal, 8)
-                .padding(.vertical, 7)
-                .background(palette.muted)
-                .cornerRadius(AppTheme.innerRadius)
-                .overlay(RoundedRectangle(cornerRadius: AppTheme.innerRadius).stroke(palette.border, lineWidth: 1))
-        }
-    }
-
     private func reportOutputCard(title: String, text: String) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
@@ -1414,111 +1078,6 @@ public struct AIReviewSheetView: View {
                 analyzeError = error.localizedDescription
             }
             isAnalyzingRemote = false
-        }
-    }
-
-    private func switchProvider(to provider: AIAPIProvider) {
-        let oldProvider = config.apiProvider
-        config.apiProvider = provider
-        if config.baseURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || config.baseURL == oldProvider.defaultBaseURL {
-            config.baseURL = provider.defaultBaseURL
-        }
-        if config.model.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || config.model == oldProvider.defaultModel {
-            config.model = provider.defaultModel
-        }
-        apiKeyDraft = ""
-        keySavedForCurrentProvider = keychain.hasKey(for: provider)
-        settingsFeedback = nil
-    }
-
-    private func saveGatewayConfiguration() {
-        config.save()
-        let trimmed = gatewayTokenDraft.trimmingCharacters(in: .whitespacesAndNewlines)
-        do {
-            if !trimmed.isEmpty {
-                try keychain.saveGatewayToken(trimmed)
-                gatewayTokenDraft = ""
-            }
-            gatewayTokenSaved = keychain.hasGatewayToken()
-            settingsFeedback = "CLI 网关配置已保存（后端: \(config.cliBackend.label)）" + (gatewayTokenSaved ? "，口令已存入 Keychain" : "")
-        } catch {
-            settingsFeedback = "保存网关口令失败：\(error.localizedDescription)"
-        }
-    }
-
-    private func testGatewayHealth() {
-        config.save()
-        let draft = gatewayTokenDraft.trimmingCharacters(in: .whitespacesAndNewlines)
-        let activeToken = draft.isEmpty ? (keychain.loadGatewayToken() ?? "") : draft
-        if !draft.isEmpty {
-            try? keychain.saveGatewayToken(draft)
-            gatewayTokenDraft = ""
-            gatewayTokenSaved = keychain.hasGatewayToken()
-        }
-
-        isTestingGateway = true
-        settingsFeedback = nil
-        Task { @MainActor in
-            do {
-                let status = try await service.testGatewayHealth(config: config, token: activeToken)
-                settingsFeedback = status
-            } catch {
-                settingsFeedback = "网关检测失败：\(error.localizedDescription)"
-            }
-            isTestingGateway = false
-        }
-    }
-
-    private func saveConfiguration() {
-        config.save()
-        let trimmedKey = apiKeyDraft.trimmingCharacters(in: .whitespacesAndNewlines)
-        do {
-            if !trimmedKey.isEmpty {
-                try keychain.saveKey(trimmedKey, for: config.apiProvider)
-                apiKeyDraft = ""
-            }
-            keySavedForCurrentProvider = keychain.hasKey(for: config.apiProvider)
-            settingsFeedback = "API 配置已保存" + (keySavedForCurrentProvider ? "（密钥已安全存入系统钥匙串）" : "")
-        } catch {
-            settingsFeedback = "保存密钥失败：\(error.localizedDescription)"
-        }
-    }
-
-    private func clearCurrentAPIKey() {
-        do {
-            try keychain.deleteKey(for: config.apiProvider)
-            apiKeyDraft = ""
-            keySavedForCurrentProvider = false
-            settingsFeedback = "已从系统钥匙串移除 \(config.apiProvider.label) 密钥"
-        } catch {
-            settingsFeedback = "清除密钥失败：\(error.localizedDescription)"
-        }
-    }
-
-    private func testAPIConnection() {
-        config.save()
-        let draft = apiKeyDraft.trimmingCharacters(in: .whitespacesAndNewlines)
-        let activeKey = draft.isEmpty ? (keychain.loadKey(for: config.apiProvider) ?? "") : draft
-        guard !activeKey.isEmpty else {
-            settingsFeedback = "未配置 API Key，请先输入后再测试"
-            return
-        }
-        if !draft.isEmpty {
-            try? keychain.saveKey(draft, for: config.apiProvider)
-            apiKeyDraft = ""
-            keySavedForCurrentProvider = keychain.hasKey(for: config.apiProvider)
-        }
-
-        isTestingConnection = true
-        settingsFeedback = nil
-        Task { @MainActor in
-            do {
-                let reply = try await service.testConnection(config: config, apiKey: activeKey)
-                settingsFeedback = "连接成功：\(reply)"
-            } catch {
-                settingsFeedback = "连接失败：\(error.localizedDescription)"
-            }
-            isTestingConnection = false
         }
     }
 

@@ -125,6 +125,7 @@ public struct InfiniteExamCanvasView: UIViewRepresentable {
         pkCanvas.backgroundColor = .clear
         pkCanvas.isOpaque = false
         pkCanvas.isScrollEnabled = false
+        Self.configurePKCanvasAppearance(pkCanvas)
         pkCanvas.delegate = context.coordinator
         container.addSubview(pkCanvas)
 
@@ -181,7 +182,7 @@ public struct InfiniteExamCanvasView: UIViewRepresentable {
             theme: appearanceTheme
         )
         coord.syncStrokesFromStore(store)
-        coord.updateVisiblePDFTiles(store: store)
+        coord.updateVisiblePDFTiles(store: store, force: false)
         coord.updateAIOverlayIfNeeded(
             store: store,
             pins: annotationPins,
@@ -217,6 +218,32 @@ public struct InfiniteExamCanvasView: UIViewRepresentable {
         }
     }
 
+    /// 强制禁用 PencilKit 在暗色外观下的隐式二次反色，保证所选墨色 100% 所见即所得
+    public static func configurePKCanvasAppearance(_ canvas: PKCanvasView) {
+        canvas.overrideUserInterfaceStyle = .light
+    }
+
+    /// 构造 v1.4 原生钢笔笔锋 / 荧光笔工具实例
+    public static func makeInkingTool(
+        slot: PenSlot,
+        boldColorHex: String = CanvasConstants.boldPaletteHex[0],
+        palette: ThemePalette
+    ) -> PKInkingTool {
+        switch slot {
+        case .fine:
+            return PKInkingTool(.fountainPen, color: palette.finePenUI, width: 2.2)
+        case .bold:
+            return PKInkingTool(.fountainPen, color: palette.boldColorUI(canonicalHex: boldColorHex), width: 4.2)
+        case .highlighter:
+            return PKInkingTool(.marker, color: UIColor(hex: "#FACC15").withAlphaComponent(palette.highlighterAlpha), width: 14.0)
+        }
+    }
+
+    /// 构造带钢笔起收笔锥度（笔锋）与压感映射的 PKStroke
+    public static func buildPKStroke(from rec: ActiveStrokeRecord, style: StrokeStyleMeta, palette: ThemePalette) -> PKStroke? {
+        Coordinator.buildPKStroke(from: rec, style: style, palette: palette)
+    }
+
     private static func makeGridTileImage(theme: AppAppearanceTheme) -> UIImage {
         let palette = AppTheme.palette(for: theme)
         let step: CGFloat = 24
@@ -248,6 +275,25 @@ public struct InfiniteExamCanvasView: UIViewRepresentable {
         var lastTargetStageWidth: CGFloat = 0
         var currentTheme: AppAppearanceTheme = .light
 
+        private struct ToolConfigSignature: Equatable {
+            let tool: WorkspaceTool
+            let boldColorHex: String
+            let pencilOnly: Bool
+            let locked: Bool
+            let theme: AppAppearanceTheme
+        }
+
+        private struct VisibleTileSignature: Equatable {
+            let paperHash: String?
+            let sliceCount: Int
+            let theme: AppAppearanceTheme
+            let zoomQ: Int
+            let offXQ: Int
+            let offYQ: Int
+            let widthQ: Int
+            let heightQ: Int
+        }
+
         private var loadedPaperHash: String?
         private var loadedSeamless: Bool?
         private var loadedSliceCount: Int = 0
@@ -256,6 +302,8 @@ public struct InfiniteExamCanvasView: UIViewRepresentable {
         private var pageViews: [Int: UIImageView] = [:]
         private let pageCache = NSCache<NSNumber, UIImage>()
         private var lastOverlaySignature: String = ""
+        private var lastToolConfigSignature: ToolConfigSignature?
+        private var lastVisibleTileSignature: VisibleTileSignature?
 
         private struct TrackedStroke {
             let strokeId: String
@@ -295,7 +343,7 @@ public struct InfiniteExamCanvasView: UIViewRepresentable {
                 iv.image = nil
             }
             lastOverlaySignature = ""
-            updateVisiblePDFTiles(store: store)
+            updateVisiblePDFTiles(store: store, force: true)
             syncStrokesFromStore(store, forceRebuild: true)
         }
 
@@ -373,14 +421,29 @@ public struct InfiniteExamCanvasView: UIViewRepresentable {
             }
 
             lastOverlaySignature = ""
-            updateVisiblePDFTiles(store: store)
+            updateVisiblePDFTiles(store: store, force: true)
             DispatchQueue.main.async { [weak self] in
                 self?.fitPaper(animated: false, store: store)
             }
         }
 
-        func updateVisiblePDFTiles(store: SessionStore) {
+        func updateVisiblePDFTiles(store: SessionStore, force: Bool = false) {
             guard let scrollView, let paper = store.loadedPDF else { return }
+            let tileSig = VisibleTileSignature(
+                paperHash: paper.paperHash,
+                sliceCount: paper.slices.count,
+                theme: currentTheme,
+                zoomQ: Int((scrollView.zoomScale * 100.0).rounded()),
+                offXQ: Int((scrollView.contentOffset.x / 16.0).rounded()),
+                offYQ: Int((scrollView.contentOffset.y / 16.0).rounded()),
+                widthQ: Int(scrollView.bounds.width.rounded()),
+                heightQ: Int(scrollView.bounds.height.rounded())
+            )
+            if !force, tileSig == lastVisibleTileSignature {
+                return
+            }
+            lastVisibleTileSignature = tileSig
+
             let zoom = max(0.35, scrollView.zoomScale)
             let visCanvas = CGRect(
                 x: scrollView.contentOffset.x / zoom,
@@ -414,7 +477,17 @@ public struct InfiniteExamCanvasView: UIViewRepresentable {
             locked: Bool,
             theme: AppAppearanceTheme
         ) {
+            let sig = ToolConfigSignature(
+                tool: tool,
+                boldColorHex: boldColorHex,
+                pencilOnly: pencilOnly,
+                locked: locked,
+                theme: theme
+            )
+            guard sig != lastToolConfigSignature else { return }
             guard let scrollView, let pkCanvasView, let pinOverlayView else { return }
+            lastToolConfigSignature = sig
+
             let palette = AppTheme.palette(for: theme)
 
             let isPin = (tool == .pinFloat || tool == .aiAnnotate)
@@ -436,11 +509,11 @@ public struct InfiniteExamCanvasView: UIViewRepresentable {
 
             switch tool {
             case .fine:
-                pkCanvasView.tool = PKInkingTool(.pen, color: palette.finePenUI, width: 1.8)
+                pkCanvasView.tool = InfiniteExamCanvasView.makeInkingTool(slot: .fine, boldColorHex: boldColorHex, palette: palette)
             case .bold:
-                pkCanvasView.tool = PKInkingTool(.pen, color: palette.boldColorUI(canonicalHex: boldColorHex), width: 3.4)
+                pkCanvasView.tool = InfiniteExamCanvasView.makeInkingTool(slot: .bold, boldColorHex: boldColorHex, palette: palette)
             case .highlighter:
-                pkCanvasView.tool = PKInkingTool(.marker, color: UIColor(hex: "#FACC15").withAlphaComponent(palette.highlighterAlpha), width: 14.0)
+                pkCanvasView.tool = InfiniteExamCanvasView.makeInkingTool(slot: .highlighter, boldColorHex: boldColorHex, palette: palette)
             case .eraser:
                 pkCanvasView.tool = PKEraserTool(.vector)
             case .hand, .pinFloat, .aiAnnotate:
@@ -556,12 +629,12 @@ public struct InfiniteExamCanvasView: UIViewRepresentable {
             }
             if animated {
                 UIView.animate(withDuration: 0.28, delay: 0, options: [.beginFromCurrentState, .curveEaseOut], animations: apply) { _ in
-                    self.updateVisiblePDFTiles(store: store)
+                    self.updateVisiblePDFTiles(store: store, force: true)
                     self.syncViewportState(scrollView, emitEvent: false)
                 }
             } else {
                 apply()
-                updateVisiblePDFTiles(store: store)
+                updateVisiblePDFTiles(store: store, force: true)
                 syncViewportState(scrollView, emitEvent: false)
             }
         }
@@ -880,24 +953,42 @@ public struct InfiniteExamCanvasView: UIViewRepresentable {
             return out
         }
 
-        private static func buildPKStroke(from rec: ActiveStrokeRecord, style: StrokeStyleMeta, palette: ThemePalette) -> PKStroke? {
+        public static func buildPKStroke(from rec: ActiveStrokeRecord, style: StrokeStyleMeta, palette: ThemePalette) -> PKStroke? {
             guard !rec.samples.isEmpty else { return nil }
-            let inkType: PKInk.InkType = (style.slot == "highlighter") ? .marker : .pen
+            let isHighlighter = (style.slot == "highlighter")
+            let inkType: PKInk.InkType = isHighlighter ? .marker : .fountainPen
             let color = palette.displayUIColor(for: style)
             let ink = PKInk(inkType, color: color)
             let startSec = TimeInterval(rec.startTs) / 1000.0
             let creationDate = Date(timeIntervalSince1970: startSec)
-            let strokeWidth = CGFloat(max(1.0, style.width))
+            let baseWidth = CGFloat(max(1.0, style.width))
 
             var points: [PKStrokePoint] = []
-            points.reserveCapacity(rec.samples.count)
-            for s in rec.samples {
+            let count = rec.samples.count
+            points.reserveCapacity(count)
+            for (idx, s) in rec.samples.enumerated() {
                 let offset = max(0, TimeInterval(s.ts - rec.startTs) / 1000.0)
+                let pointWidth: CGFloat
+                if isHighlighter || count <= 1 {
+                    pointWidth = baseWidth
+                } else {
+                    let startScale = idx < 3 ? (0.58 + CGFloat(idx) * 0.14) : 1.0
+                    let distFromEnd = count - 1 - idx
+                    let endScale = distFromEnd < 3 ? (0.50 + CGFloat(distFromEnd) * 0.17) : 1.0
+                    let taper = min(startScale, endScale)
+                    let forceScale: CGFloat
+                    if let rawF = s.f, rawF.isFinite, rawF > 0 {
+                        forceScale = min(1.36, max(0.68, 0.78 + CGFloat(rawF) * 0.42))
+                    } else {
+                        forceScale = 1.0
+                    }
+                    pointWidth = max(0.8, min(baseWidth * 1.42, baseWidth * taper * forceScale))
+                }
                 points.append(PKStrokePoint(
                     location: CGPoint(x: s.x, y: s.y),
                     timeOffset: offset,
-                    size: CGSize(width: strokeWidth, height: strokeWidth),
-                    opacity: style.slot == "highlighter" ? CGFloat(palette.highlighterAlpha) : 1.0,
+                    size: CGSize(width: pointWidth, height: pointWidth),
+                    opacity: isHighlighter ? CGFloat(palette.highlighterAlpha) : 1.0,
                     force: CGFloat(s.f ?? 1.0),
                     azimuth: CGFloat(s.azi ?? 0.0),
                     altitude: CGFloat(s.alt ?? .pi / 2.0)
