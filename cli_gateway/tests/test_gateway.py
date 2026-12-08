@@ -494,13 +494,19 @@ def _sample_sync_snapshot() -> dict[str, Any]:
 
 
 class ExamPadHubTestCase(unittest.TestCase):
-    def _start_hub_server(self, data_dir: str, token: str = "hub-test-token-4455") -> tuple[gw.GatewayHTTPServer, str, dict[str, str]]:
+    def _start_hub_server(
+        self,
+        data_dir: str,
+        token: str = "hub-test-token-4455",
+        question_bank_dir: str = "",
+    ) -> tuple[gw.GatewayHTTPServer, str, dict[str, str]]:
         cfg = gw.GatewayConfig(
             host="127.0.0.1",
             port=0,
             token=token,
             auth_required=True,
             data_dir=data_dir,
+            question_bank_dir=question_bank_dir,
             env={},
         )
         srv = gw.create_server(cfg, subprocess_runner=subprocess.run)
@@ -691,7 +697,7 @@ class ExamPadHubTestCase(unittest.TestCase):
             self.assertEqual(c_ping, 200)
             self.assertEqual(ping_res["result"], {})
 
-            # 2. tools/list 验证 5 个工具
+            # 2. tools/list 验证 6 个工具
             c_tlist, tlist_res = _http_request(
                 f"{base_url}/mcp",
                 method="POST",
@@ -708,6 +714,7 @@ class ExamPadHubTestCase(unittest.TestCase):
                     "get_mistakes_and_memory",
                     "get_session_detail",
                     "build_launch_link",
+                    "find_similar_questions",
                 ],
             )
 
@@ -815,10 +822,324 @@ class ExamPadHubTestCase(unittest.TestCase):
             self.assertEqual(len(lines), 5)
             msgs = [json.loads(ln) for ln in lines]
             self.assertEqual(msgs[0]["result"]["protocolVersion"], "2024-11-05")
-            self.assertEqual(len(msgs[1]["result"]["tools"]), 5)
+            self.assertEqual(len(msgs[1]["result"]["tools"]), 6)
             self.assertEqual(msgs[2]["result"]["structuredContent"]["streakDays"], 6)
             self.assertEqual(msgs[3]["result"]["structuredContent"]["url"], "exampad://today")
             self.assertIn("基期与现期年份", msgs[4]["result"]["contents"][0]["text"])
+
+
+def _build_synthetic_xingce_bank(parent_dir: Path) -> Path:
+    """Create a synthetic local xingcezhenti fixture in a temp dir (never stored in repo)."""
+    qb_root = parent_dir / "xingcezhenti_demo"
+    data_dir = qb_root / "06-资料分析"
+    quant_dir = qb_root / "04-数量关系"
+    img_dir = qb_root / "90-图片" / "题目图"
+    data_dir.mkdir(parents=True, exist_ok=True)
+    quant_dir.mkdir(parents=True, exist_ok=True)
+    img_dir.mkdir(parents=True, exist_ok=True)
+
+    # Valid 1x1 PNG + an outside secret image above qb_root to verify traversal guard
+    (img_dir / "chart_2025.png").write_bytes(SAMPLE_PNG_BYTES)
+    (parent_dir / "outside_secret.png").write_bytes(SAMPLE_PNG_BYTES)
+    (qb_root / "README.md").write_text("# Ignore README\n", encoding="utf-8")
+
+    zl_md = """---
+试卷: 2025年国考行测（副省级）真题
+地区: 国考
+年份: 2025
+模块: 资料分析
+题数: 2
+---
+
+## 材料 1
+
+<p>2024年全国高技术制造业营业收入为 16.40 万亿元，同比增长 11.2%；&nbsp;2023年利润总额占比为 15.7%。</p>
+<p><img src="../90-图片/题目图/chart_2025.png" alt="统计图" /></p>
+<p><img src="../../outside_secret.png" alt="越界图" /></p>
+
+### 第 1 题　<sub>qid 11226618 · 综合</sub>
+
+2023年全国高技术制造业营业收入约为多少万亿元？
+
+- **A**. 13.8
+- **B**. 14.7 ✅
+- **C**. 15.2
+- **D**. 16.1
+
+**答案**：B
+
+**官方解析**
+
+根据材料“2024年…同比增长 11.2%”，求 2023 年数值，可判定本题为基期计算问题。16.40 / (1 + 11.2%) ≈ 14.75。
+
+### 第 2 题　<sub>qid 11226619 · 综合</sub>
+
+2024年高技术制造业利润占比与上年相比变化约多少个百分点？
+
+- **A**. 上升 0.7 个百分点 ✅
+- **B**. 下降 0.7 个百分点
+- **C**. 上升 1.4 个百分点
+- **D**. 下降 1.4 个百分点
+
+**答案**：A
+
+**官方解析**
+
+涉及两个年份比重差值，可判定本题为两期比重差问题。直接比较 a - b 判断方向。
+"""
+    (data_dir / "2025国考.md").write_text(zl_md, encoding="utf-8")
+
+    qty_md = """---
+试卷: 2024年省考真题卷
+地区: 浙江
+年份: 2024
+模块: 数量关系
+题数: 1
+---
+
+### 第 1 题　<sub>qid 22334455 · 综合</sub>
+
+甲队单独完成工程需 12 天，乙队需 18 天，两队合作需要多少天？
+
+- **A**. 6.5
+- **B**. 7.2 ✅
+- **C**. 8.0
+- **D**. 9.0
+
+**答案**：B
+
+**官方解析**
+
+给出各队单独完工时间，可判定本题为工程问题。赋值总量为 36。
+"""
+    (quant_dir / "2024浙江.md").write_text(qty_md, encoding="utf-8")
+    return qb_root
+
+
+class QuestionBankTestCase(unittest.TestCase):
+    def _start_hub(
+        self,
+        data_dir: str,
+        qb_dir: str = "",
+        token: str = "qb-secret-token-7788",
+    ) -> tuple[gw.GatewayHTTPServer, str, dict[str, str]]:
+        cfg = gw.GatewayConfig(
+            host="127.0.0.1",
+            port=0,
+            token=token,
+            auth_required=True,
+            data_dir=data_dir,
+            question_bank_dir=qb_dir,
+            env={},
+        )
+        srv = gw.create_server(cfg, subprocess_runner=subprocess.run)
+        thread = threading.Thread(target=srv.serve_forever, daemon=True)
+        thread.start()
+        self.addCleanup(srv.server_close)
+        self.addCleanup(srv.shutdown)
+        host, port = srv.server_address
+        return srv, f"http://{host}:{port}", {"Authorization": f"Bearer {token}"}
+
+    def test_xingce_markdown_parser_materials_security_and_cache(self) -> None:
+        from question_bank import XingceQuestionBank
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            qb_root = _build_synthetic_xingce_bank(tmp_path)
+            cache_file = tmp_path / "hub_data" / "question_bank_index.json"
+
+            qb = XingceQuestionBank(root_dir=qb_root, cache_path=cache_file)
+            self.assertTrue(qb.available)
+            self.assertTrue(cache_file.is_file())
+
+            stats = qb.get_stats()
+            self.assertEqual(stats["total_papers"], 2)
+            self.assertEqual(stats["total_questions"], 3)
+            self.assertEqual(stats["modules"]["资料分析"], 2)
+            self.assertEqual(stats["modules"]["数量关系"], 1)
+
+            res = qb.find_similar(
+                module="资料分析",
+                question_type="两期比重差",
+                exclude_qids=["11226618"],
+                count=2,
+                include_images=True,
+            )
+            self.assertTrue(res["available"])
+            self.assertEqual(res["matched_count"], 1)
+            q = res["questions"][0]
+            self.assertEqual(q["qid"], "11226619")
+            self.assertEqual(q["question_type"], "两期比重差")
+            self.assertIn("16.40 万亿元", q["material_text"])
+            self.assertNotIn("<p>", q["material_text"])
+            # Path traversal image ../../outside_secret.png must be rejected -> only 1 safe chart image
+            self.assertEqual(len(q["material_images"]), 1)
+            self.assertTrue(q["material_images"][0].startswith("data:image/png;base64,"))
+            # Spoiler ✅ must be stripped from options
+            self.assertNotIn("✅", q["options"]["A"])
+            self.assertEqual(q["answer"], "A")
+
+            # Verify warm reload from persistent index cache works
+            qb_reloaded = XingceQuestionBank(root_dir=qb_root, cache_path=cache_file)
+            self.assertTrue(qb_reloaded.available)
+            self.assertEqual(qb_reloaded.get_stats()["total_questions"], 3)
+
+    def test_question_bank_rest_endpoints_and_type_mastery_sync(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            data_dir = str(tmp_path / "hub_data")
+
+            # 1. 未挂载真题库时优雅返回 available=False 与引导信息
+            _, empty_url, empty_hdr = self._start_hub(data_dir, qb_dir="")
+            code_oa, schema = _http_request(f"{empty_url}/openapi.json")
+            self.assertEqual(code_oa, 200)
+            self.assertIn("/api/v1/question-bank/stats", schema["paths"])
+            self.assertIn("/api/v1/question-bank/similar", schema["paths"])
+
+            c_st_empty, st_empty = _http_request(f"{empty_url}/api/v1/question-bank/stats", headers=empty_hdr)
+            self.assertEqual(c_st_empty, 200)
+            self.assertFalse(st_empty["available"])
+            self.assertIn("xingcezhenti", st_empty["setup_hint"])
+
+            c_sim_empty, sim_empty = _http_request(
+                f"{empty_url}/api/v1/question-bank/similar",
+                method="POST",
+                headers=empty_hdr,
+                json_body={"module": "资料分析", "question_type": "基期计算"},
+            )
+            self.assertEqual(c_sim_empty, 200)
+            self.assertFalse(sim_empty["available"])
+            self.assertEqual(sim_empty["questions"], [])
+            self.assertIn("xingcezhenti", sim_empty["setup_hint"])
+
+            # 2. 挂载真题库 + 同步 typeMastery & voiceDiscussions
+            qb_root = _build_synthetic_xingce_bank(tmp_path)
+            _, qb_url, qb_hdr = self._start_hub(str(tmp_path / "hub_data_2"), qb_dir=str(qb_root))
+
+            c_st, st = _http_request(f"{qb_url}/api/v1/question-bank/stats", headers=qb_hdr)
+            self.assertEqual(c_st, 200)
+            self.assertTrue(st["available"])
+            self.assertEqual(st["total_questions"], 3)
+
+            c_sim, sim = _http_request(
+                f"{qb_url}/api/v1/question-bank/similar",
+                method="POST",
+                headers=qb_hdr,
+                json_body={
+                    "module": "数量关系",
+                    "question_type": "工程问题",
+                    "keywords": ["甲队"],
+                    "exclude_qids": [],
+                    "count": 3,
+                    "include_images": True,
+                },
+            )
+            self.assertEqual(c_sim, 200)
+            self.assertTrue(sim["available"])
+            self.assertEqual(sim["matched_count"], 1)
+            self.assertEqual(sim["questions"][0]["qid"], "22334455")
+            self.assertEqual(sim["questions"][0]["question_type"], "工程问题")
+
+            sync_payload = _sample_sync_snapshot()
+            sync_payload["dueReviewCount"] = 3
+            sync_payload["latestAccuracyPercent"] = 60.0
+            sync_payload["typeMastery"] = [
+                {
+                    "id": "资料分析::两期比重差",
+                    "module": "资料分析",
+                    "questionType": "两期比重差",
+                    "status": "retesting",
+                    "retestRound": 1,
+                    "usedBankQids": ["11226619"],
+                    "keyInsights": "注意跳过 secret token Bearer qb-secret-token-7788",
+                }
+            ]
+            sync_payload["voiceDiscussions"] = [
+                {
+                    "id": "vd_001",
+                    "questionType": "两期比重差",
+                    "transcript": "先标 24->25 箭头看方向",
+                    "aiDiagnosis": "【核心题型】资料分析 · 两期比重差",
+                }
+            ]
+            c_sync, sync_res = _http_request(
+                f"{qb_url}/api/v1/sync",
+                method="POST",
+                headers=auth_hdr if False else qb_hdr,
+                json_body=sync_payload,
+            )
+            self.assertEqual(c_sync, 200)
+            self.assertEqual(sync_res["typeMasteryCount"], 1)
+            self.assertEqual(sync_res["voiceDiscussionsCount"], 1)
+
+            c_mem, mem = _http_request(f"{qb_url}/api/v1/memory", headers=qb_hdr)
+            self.assertEqual(c_mem, 200)
+            self.assertEqual(len(mem["typeMastery"]), 1)
+            self.assertEqual(mem["typeMastery"][0]["questionType"], "两期比重差")
+            self.assertNotIn("qb-secret-token-7788", json.dumps(mem, ensure_ascii=False))
+            self.assertEqual(len(mem["voiceDiscussions"]), 1)
+
+    def test_mcp_find_similar_questions_http_and_stdio(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            data_dir = str(tmp_path / "hub_data")
+            qb_root = _build_synthetic_xingce_bank(tmp_path)
+            _, base_url, auth_hdr = self._start_hub(data_dir, qb_dir=str(qb_root))
+
+            c_call, res = _http_request(
+                f"{base_url}/mcp",
+                method="POST",
+                headers=auth_hdr,
+                json_body={
+                    "jsonrpc": "2.0",
+                    "id": 99,
+                    "method": "tools/call",
+                    "params": {
+                        "name": "find_similar_questions",
+                        "arguments": {
+                            "module": "资料分析",
+                            "question_type": "基期计算",
+                            "count": 2,
+                            "include_images": True,
+                        },
+                    },
+                },
+            )
+            self.assertEqual(c_call, 200)
+            self.assertFalse(res["result"]["isError"])
+            sc = res["result"]["structuredContent"]
+            self.assertTrue(sc["available"])
+            self.assertEqual(sc["questions"][0]["qid"], "11226618")
+            self.assertIn("16.40 万亿元", sc["questions"][0]["material_text"])
+
+            # stdio end-to-end with --question-bank-dir
+            stdio_script = GATEWAY_DIR / "mcp_stdio.py"
+            requests = [
+                {"jsonrpc": "2.0", "id": 1, "method": "tools/list"},
+                {
+                    "jsonrpc": "2.0",
+                    "id": 2,
+                    "method": "tools/call",
+                    "params": {
+                        "name": "find_similar_questions",
+                        "arguments": {"module": "资料分析", "question_type": "两期比重差", "include_images": False},
+                    },
+                },
+            ]
+            stdin_payload = ("\n".join(json.dumps(r, ensure_ascii=False) for r in requests) + "\n").encode("utf-8")
+            proc = subprocess.run(
+                [sys.executable, "-B", str(stdio_script), "--data-dir", data_dir, "--question-bank-dir", str(qb_root)],
+                input=stdin_payload,
+                capture_output=True,
+                shell=False,
+                timeout=15,
+            )
+            self.assertEqual(proc.returncode, 0, msg=proc.stderr.decode("utf-8", errors="replace"))
+            msgs = [json.loads(ln) for ln in proc.stdout.decode("utf-8").splitlines() if ln.strip()]
+            self.assertEqual(len(msgs), 2)
+            self.assertEqual(len(msgs[0]["result"]["tools"]), 6)
+            self.assertEqual(msgs[1]["result"]["structuredContent"]["questions"][0]["qid"], "11226619")
+            self.assertEqual(msgs[1]["result"]["structuredContent"]["questions"][0]["material_images"], [])
 
 
 if __name__ == "__main__":
