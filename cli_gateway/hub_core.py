@@ -13,8 +13,10 @@ from pathlib import Path
 from typing import Any, Callable, Mapping
 from urllib.parse import urlencode
 
+from question_bank import SETUP_HINT_TEXT, XingceQuestionBank
+
 MAX_SYNC_BODY_BYTES = 10 * 1024 * 1024  # 10 MB
-HUB_VERSION = "1.5.0"
+HUB_VERSION = "1.7.0"
 SUPPORTED_MCP_VERSIONS: tuple[str, ...] = ("2025-03-26", "2024-11-05")
 SUPPORTED_LAUNCH_ACTIONS: tuple[str, ...] = ("continue", "today", "open", "dashboard", "models")
 
@@ -106,10 +108,29 @@ def normalize_snapshot(
     mistakes = sanitized.get("mistakes")
     threads = sanitized.get("recentThreads")
     launch_urls = sanitized.get("launchUrls")
+    type_mastery = sanitized.get("typeMastery")
+    voice_discussions = sanitized.get("voiceDiscussions")
 
     latest_hash = sanitized.get("latestPaperHash")
     latest_title = sanitized.get("latestPaperTitle")
     latest_q = sanitized.get("latestQuestionId")
+
+    raw_due = sanitized.get("dueReviewCount")
+    raw_acc = sanitized.get("latestAccuracyPercent")
+    due_review_count = max(0, _to_int(raw_due, 0)) if raw_due is not None else None
+    latest_acc: float | None = None
+    if raw_acc is not None:
+        try:
+            latest_acc = round(float(raw_acc), 2)
+        except (TypeError, ValueError):
+            latest_acc = None
+
+    if isinstance(type_mastery, list):
+        norm_type_mastery: Any = type_mastery
+    elif isinstance(type_mastery, dict):
+        norm_type_mastery = type_mastery
+    else:
+        norm_type_mastery = []
 
     norm: dict[str, Any] = {
         "schemaVersion": _to_int(sanitized.get("schemaVersion"), 1),
@@ -130,6 +151,10 @@ def normalize_snapshot(
         "mistakes": mistakes if isinstance(mistakes, list) else [],
         "learnerMemoryMarkdown": str(sanitized.get("learnerMemoryMarkdown") or ""),
         "recentThreads": threads if isinstance(threads, list) else [],
+        "typeMastery": norm_type_mastery,
+        "voiceDiscussions": voice_discussions if isinstance(voice_discussions, list) else [],
+        "dueReviewCount": due_review_count,
+        "latestAccuracyPercent": latest_acc,
         "launchUrls": launch_urls if isinstance(launch_urls, dict) else {},
     }
 
@@ -219,6 +244,8 @@ class HubDataStore:
             "sessions": normalized["totalSessions"],
             "mistakes": len(normalized["mistakes"]),
             "threads": len(normalized["recentThreads"]),
+            "typeMasteryCount": len(normalized["typeMastery"]),
+            "voiceDiscussionsCount": len(normalized["voiceDiscussions"]),
         }
 
     def load_envelope(self) -> dict[str, Any] | None:
@@ -373,6 +400,9 @@ class HubDataStore:
             "matchedCount": len(filtered),
             "mistakes": filtered[:clamped_limit],
             "learnerMemoryMarkdown": snap["learnerMemoryMarkdown"],
+            "typeMastery": snap["typeMastery"],
+            "voiceDiscussions": snap["voiceDiscussions"][:clamped_limit],
+            "recentThreads": snap["recentThreads"][:clamped_limit],
         }
 
     def list_sessions(self, limit: int = 20) -> dict[str, Any]:
@@ -612,6 +642,40 @@ def build_openapi_schema(server_url: str) -> dict[str, Any]:
                     "responses": {"200": {"description": "规范深度链接与 Markdown 文案"}},
                 }
             },
+            "/api/v1/question-bank/stats": {
+                "get": {
+                    "operationId": "getQuestionBankStats",
+                    "summary": "获取本地 ERRRC/xingcezhenti 真题库挂载状态、总题数及模块/高频题型分布",
+                    "security": bearer_sec,
+                    "responses": {"200": {"description": "本地真题库统计或挂载引导信息"}},
+                }
+            },
+            "/api/v1/question-bank/similar": {
+                "post": {
+                    "operationId": "findSimilarQuestions",
+                    "summary": "按模块、细粒度题型及关键词从本地真题库检索相似真题（资料分析附带完整材料与配图）",
+                    "security": bearer_sec,
+                    "requestBody": {
+                        "required": True,
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "module": {"type": "string"},
+                                        "question_type": {"type": "string"},
+                                        "keywords": {"type": "array", "items": {"type": "string"}},
+                                        "exclude_qids": {"type": "array", "items": {"type": "string"}},
+                                        "count": {"type": "integer", "default": 3, "minimum": 1, "maximum": 10},
+                                        "include_images": {"type": "boolean", "default": True},
+                                    },
+                                }
+                            }
+                        },
+                    },
+                    "responses": {"200": {"description": "匹配相似真题列表或未挂载提示"}},
+                }
+            },
             "/mcp": {
                 "post": {
                     "operationId": "mcpJsonRpcEndpoint",
@@ -721,6 +785,46 @@ MCP_TOOL_DEFINITIONS: list[dict[str, Any]] = [
             "additionalProperties": False,
         },
     },
+    {
+        "name": "find_similar_questions",
+        "description": "按行测模块、细粒度题型标签（如基期计算、两期比重差、工程问题、削弱质疑）与关键词从本地 ERRRC/xingcezhenti 真题库召回同题型相似真题（资料分析自动附带完整材料与图表）。",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "module": {
+                    "type": "string",
+                    "description": "行测模块名称，例如：资料分析、数量关系、判断推理、言语理解与表达。",
+                },
+                "question_type": {
+                    "type": "string",
+                    "description": "细粒度题型名称，例如：基期计算、两期比重差、增长量比较、工程问题、削弱质疑。",
+                },
+                "keywords": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "可选补充关键词列表，如 ['比重', '2024']。",
+                },
+                "exclude_qids": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "需要排除的已刷真题 qid 列表，避免重复推题。",
+                },
+                "count": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 10,
+                    "default": 3,
+                    "description": "返回题数上限（默认 3，最多 10）。",
+                },
+                "include_images": {
+                    "type": "boolean",
+                    "default": True,
+                    "description": "是否随题附带 Base64 编码的本地材料图/题干图（默认 true）。",
+                },
+            },
+            "additionalProperties": False,
+        },
+    },
 ]
 
 MCP_RESOURCES: list[dict[str, Any]] = [
@@ -742,8 +846,15 @@ MCP_RESOURCES: list[dict[str, Any]] = [
 class ExamPadMCPHandler:
     """Stateless JSON-RPC 2.0 MCP handler shared across HTTP /mcp and stdio."""
 
-    def __init__(self, store: HubDataStore) -> None:
+    def __init__(
+        self,
+        store: HubDataStore,
+        question_bank: XingceQuestionBank | None = None,
+    ) -> None:
         self.store = store
+        self.question_bank = question_bank or XingceQuestionBank(
+            cache_path=store.data_dir / "question_bank_index.json"
+        )
 
     def handle_payload(self, request_obj: Any) -> dict[str, Any] | None:
         """Process one JSON-RPC 2.0 message. Returns None for notifications."""
@@ -845,6 +956,24 @@ class ExamPadMCPHandler:
                 question = str(args.get("question")) if args.get("question") is not None else None
                 chat = _to_bool(args.get("chat"), False)
                 data = self.store.build_launch_link_payload(action=action, paper=paper, question=question, chat=chat)
+                return self._tool_result(req_id, data)
+            if name == "find_similar_questions":
+                mod = str(args.get("module")) if args.get("module") is not None else None
+                qtype = str(args.get("question_type")) if args.get("question_type") is not None else None
+                raw_kw = args.get("keywords")
+                keywords = [str(k) for k in raw_kw] if isinstance(raw_kw, list) else None
+                raw_ex = args.get("exclude_qids")
+                exclude_qids = [str(x) for x in raw_ex] if isinstance(raw_ex, list) else None
+                count = _to_int(args.get("count"), 3) if "count" in args else 3
+                include_images = _to_bool(args.get("include_images"), True)
+                data = self.question_bank.find_similar(
+                    module=mod,
+                    question_type=qtype,
+                    keywords=keywords,
+                    exclude_qids=exclude_qids,
+                    count=count,
+                    include_images=include_images,
+                )
                 return self._tool_result(req_id, data)
         except ValueError as exc:
             return self._tool_error(req_id, str(exc))
