@@ -25,7 +25,7 @@ public enum TrendMetricKind: String, CaseIterable, Identifiable, Sendable {
     }
 }
 
-public struct HeatmapDayCell: Equatable, Identifiable, Sendable {
+public struct HeatmapDayCell: Codable, Equatable, Identifiable, Sendable {
     public let dateKey: String
     public let dayLabel: String
     public let monthDayLabel: String
@@ -38,7 +38,7 @@ public struct HeatmapDayCell: Equatable, Identifiable, Sendable {
     public var id: String { dateKey }
 }
 
-public struct ModuleBreakdownItem: Equatable, Identifiable, Sendable {
+public struct ModuleBreakdownItem: Codable, Equatable, Identifiable, Sendable {
     public let moduleTag: String
     public let questionCount: Int
     public let shareRatio: Double
@@ -49,7 +49,7 @@ public struct ModuleBreakdownItem: Equatable, Identifiable, Sendable {
     public var id: String { moduleTag }
 }
 
-public struct TrendPoint: Equatable, Identifiable, Sendable {
+public struct TrendPoint: Codable, Equatable, Identifiable, Sendable {
     public let id: String
     public let label: String
     public let value: Double
