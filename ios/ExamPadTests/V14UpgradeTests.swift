@@ -17,29 +17,27 @@ final class V14UpgradeTests: XCTestCase {
             let meta = SessionMeta(
                 sessionId: id,
                 mode: .practice,
+                answerInputMode: "handwriting_ai",
                 startTs: startMs,
                 endTs: endMs,
-                endReason: .manual,
                 timeLimitMs: nil,
                 paperHash: "hash_\(id)",
                 paperTitle: "测试卷_\(id).pdf",
                 layoutMap: [],
-                strokeStyles: [:],
-                answerInputMode: "handwriting_ai"
+                strokeStyles: [:]
             )
             var evs: [ExamEvent] = [
-                ExamEvent(eventId: "s_\(id)", seq: 1, ts: startMs, type: .sessionStart, payload: .sessionStart(mode: .practice, timeLimitMs: nil))
+                ExamEvent(eventId: "s_\(id)", ts: startMs, activeQuestionId: "q001", payload: .sessionStart(mode: .practice, timeLimitMs: nil))
             ]
             for idx in 0..<erases {
                 evs.append(ExamEvent(
                     eventId: "er_\(id)_\(idx)",
-                    seq: idx + 2,
                     ts: startMs + Int64((idx + 1) * 10_000),
-                    type: .erase,
+                    activeQuestionId: "q001",
                     payload: .erase(eraseId: "e_\(idx)", rect: [0, 0, 10, 10], erasedStrokeIds: ["st_\(idx)"])
                 ))
             }
-            evs.append(ExamEvent(eventId: "end_\(id)", seq: evs.count + 1, ts: endMs, type: .sessionEnd, payload: .sessionEnd(reason: .manual)))
+            evs.append(ExamEvent(eventId: "end_\(id)", ts: endMs, activeQuestionId: "q001", payload: .sessionEnd(reason: .manual)))
             return SessionSnapshot(
                 session: meta,
                 questionIds: (1...qCount).map { String(format: "q%03d", $0) },

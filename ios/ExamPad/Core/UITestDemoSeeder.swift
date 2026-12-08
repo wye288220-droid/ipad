@@ -91,28 +91,25 @@ public enum UITestDemoSeeder {
             let meta = SessionMeta(
                 sessionId: sid,
                 mode: .practice,
+                answerInputMode: "handwriting_ai",
                 startTs: start,
                 endTs: item.ended ? end : nil,
-                endReason: item.ended ? .manual : nil,
                 timeLimitMs: nil,
                 paperHash: primaryHash,
                 paperTitle: item.title,
                 layoutMap: layoutMap,
-                strokeStyles: [:],
-                answerInputMode: "handwriting_ai"
+                strokeStyles: [:]
             )
             let startEv = ExamEvent(
                 eventId: "ev_hist_\(idx)_1",
-                seq: 1,
                 ts: start,
-                type: .sessionStart,
+                activeQuestionId: "q001",
                 payload: .sessionStart(mode: .practice, timeLimitMs: nil)
             )
             let endEv = ExamEvent(
                 eventId: "ev_hist_\(idx)_2",
-                seq: 2,
                 ts: end,
-                type: .sessionEnd,
+                activeQuestionId: "q001",
                 payload: .sessionEnd(reason: .manual)
             )
             let snap = SessionSnapshot(
