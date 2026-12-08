@@ -39,6 +39,10 @@ public struct ExamWorkspaceView: View {
     @ObservedObject public var themeSettings: ThemeSettings
     @ObservedObject public var memoryStore: LearningMemoryStore
     @ObservedObject public var reportStore: AIReportStore
+    public var launchBanner: String? = nil
+    public var initialQuestionId: String? = nil
+    public var openChatOnLaunch: Bool = false
+    public var onConsumeLaunchOptions: (() -> Void)? = nil
     public var onExitWorkspace: (() -> Void)?
 
     @State private var uiScalePreset: UIScalePreset = UIScalePreset.loadSaved()
@@ -95,6 +99,10 @@ public struct ExamWorkspaceView: View {
         themeSettings: ThemeSettings,
         memoryStore: LearningMemoryStore,
         reportStore: AIReportStore,
+        launchBanner: String? = nil,
+        initialQuestionId: String? = nil,
+        openChatOnLaunch: Bool = false,
+        onConsumeLaunchOptions: (() -> Void)? = nil,
         onExitWorkspace: (() -> Void)? = nil
     ) {
         self.store = store
@@ -102,6 +110,10 @@ public struct ExamWorkspaceView: View {
         self.themeSettings = themeSettings
         self.memoryStore = memoryStore
         self.reportStore = reportStore
+        self.launchBanner = launchBanner
+        self.initialQuestionId = initialQuestionId
+        self.openChatOnLaunch = openChatOnLaunch
+        self.onConsumeLaunchOptions = onConsumeLaunchOptions
         self.onExitWorkspace = onExitWorkspace
     }
 
@@ -450,6 +462,9 @@ public struct ExamWorkspaceView: View {
             },
             onSendMessage: { msg in
                 sendInlineChatMessage(msg, thread: activeThread)
+            },
+            onThinkingPathAnalysis: { userPath in
+                sendThinkingPathAnalysis(userPath: userPath, thread: activeThread)
             },
             onSaveToMemory: {
                 saveThreadToMemory(activeThread)
@@ -821,6 +836,11 @@ public struct ExamWorkspaceView: View {
                         try? store.persistence.clearSnapshot()
                         showTimerPopover = false
                         flashStatus("已交卷锁定，可前往「更多」导出 ZIP")
+                        HubSyncService.shared.triggerAutoSyncIfEnabled(
+                            library: library,
+                            memoryStore: memoryStore,
+                            latestQuestionId: store.activeQuestionId
+                        )
                     } label: {
                         Text("提前交卷")
                             .frame(maxWidth: .infinity)
@@ -965,6 +985,18 @@ public struct ExamWorkspaceView: View {
                         .cornerRadius(AppTheme.innerRadius)
                     }
                     .buttonStyle(.plain)
+
+                    menuActionRow("打开原位语音对话", systemImage: "mic.fill") {
+                        showMorePopover = false
+                        let pHash = store.paperHash ?? store.loadedPDF?.paperHash ?? "default_paper"
+                        if let existing = memoryStore.threadsForPaper(paperHash: pHash).first {
+                            focusThread(existing)
+                        } else {
+                            let s0 = store.loadedPDF?.slices.first
+                            let baseTop = (s0?.canvasCGRect.minY ?? 40.0) - (s0?.trimTop ?? 14.0)
+                            handleAIAnnotateSelection(canvasRect: CGRect(x: 616, y: baseTop + 487, width: 762, height: 200))
+                        }
+                    }
 
                     Toggle("画布复盘叠加层", isOn: $showAIReviewOverlay)
                         .font(.system(size: 12.5))
@@ -1148,6 +1180,7 @@ public struct ExamWorkspaceView: View {
 
         if store.loadedPDF != nil {
             fitTrigger += 1
+            applyDeepLinkLaunchOptionsIfNeeded()
             return
         }
 
@@ -1158,6 +1191,39 @@ public struct ExamWorkspaceView: View {
         } else {
             loadInitialPaperIfEmpty()
         }
+        applyDeepLinkLaunchOptionsIfNeeded()
+    }
+
+    private func applyDeepLinkLaunchOptionsIfNeeded() {
+        let qid = initialQuestionId
+        let openChat = openChatOnLaunch
+        let banner = launchBanner
+
+        if let qid, !qid.isEmpty {
+            _ = store.switchToQuestion(qid, isRollback: false)
+            if let slice = store.loadedPDF?.slices.first {
+                let top = max(0, slice.canvasCGRect.minY - slice.trimTop)
+                let rect = CGRect(x: 616, y: top + 460, width: 762, height: 220)
+                focusCanvasRect = rect
+                focusTrigger += 1
+            }
+        }
+        if openChat {
+            let pHash = store.paperHash ?? store.loadedPDF?.paperHash ?? "default_paper"
+            let existingThreads = memoryStore.threadsForPaper(paperHash: pHash)
+            if let matched = existingThreads.first {
+                focusThread(matched)
+            } else {
+                let s0 = store.loadedPDF?.slices.first
+                let baseTop = (s0?.canvasCGRect.minY ?? 40.0) - (s0?.trimTop ?? 14.0)
+                let rect = CGRect(x: 616, y: baseTop + 487, width: 762, height: 200)
+                handleAIAnnotateSelection(canvasRect: rect)
+            }
+        }
+        if let banner, !banner.isEmpty {
+            flashStatus(banner)
+        }
+        onConsumeLaunchOptions?()
     }
 
     private func tickClock() {
@@ -1493,7 +1559,43 @@ public struct ExamWorkspaceView: View {
         flashStatus("已锁定 \(targetThread.questionLabel)，侧边 AI 对话抽屉已展开")
     }
 
-    private func sendInlineChatMessage(_ text: String, thread: QuestionChatThread) {
+    private func sendThinkingPathAnalysis(userPath: String, thread: QuestionChatThread) {
+        aiReviewConfig = AIReviewConfig.loadSaved()
+        let summary = ExamAnalyticsEngine.analyze(
+            sessionId: store.sessionId,
+            paperTitle: store.paperTitle,
+            mode: store.mode,
+            events: store.events,
+            layoutMap: store.layoutMap,
+            strokeStyles: store.strokeStyles,
+            questionIds: store.questionIds,
+            pauseThresholdSec: aiReviewConfig.pauseThresholdSec
+        )
+        let expanded = thread.canvasRect.cgRect.insetBy(dx: -24, dy: -20)
+        let localStrokes = summary.strokesInScope.filter { st in
+            !st.isUndone && st.samples.contains { expanded.contains(CGPoint(x: $0.x, y: $0.y)) }
+        }
+        let activeCount = localStrokes.filter { !$0.isErased }.count
+        let erasedCount = localStrokes.filter { $0.isErased }.count
+        let hotspotCount = summary.eraseHotspots.filter { $0.cgRect.intersects(expanded) }.count
+        let digest = "有效笔迹 \(activeCount) 笔 · 擦除 \(erasedCount) 笔 · 热区 \(hotspotCount) 处"
+        let memCtx = memoryStore.buildCrossAIContext(for: thread)
+
+        let cleanPath = userPath.trimmingCharacters(in: .whitespacesAndNewlines)
+        let displayMsg = cleanPath.isEmpty
+            ? "【思路路径对照】请结合蓝→红笔迹时序与擦除热区，还原我的思路偏差与最短解法。"
+            : "【思路路径对照】\(cleanPath)"
+        let fullPrompt = ExamAnalyticsEngine.buildThinkingPathPrompt(
+            userPath: cleanPath,
+            digest: digest,
+            questionLabel: thread.questionLabel,
+            memoryContext: memCtx,
+            summary: summary
+        )
+        sendInlineChatMessage(displayMsg, promptOverride: fullPrompt, thread: thread)
+    }
+
+    private func sendInlineChatMessage(_ text: String, promptOverride: String? = nil, thread: QuestionChatThread) {
         aiReviewConfig = AIReviewConfig.loadSaved()
         let channelLabel = aiReviewConfig.preferredMode.shortLabel
         let modelLabel: String
@@ -1539,13 +1641,14 @@ public struct ExamWorkspaceView: View {
         inlineChatToast = nil
         let service = AIReviewService()
         let cfg = aiReviewConfig
+        let promptToSend = promptOverride ?? text
 
         Task { @MainActor in
             do {
                 let reply = try await service.sendChatTurn(
                     config: cfg,
                     thread: updatedThread,
-                    userMessage: text,
+                    userMessage: promptToSend,
                     overlayImages: overlayImages,
                     memoryContext: memoryCtx
                 )
@@ -1555,6 +1658,11 @@ public struct ExamWorkspaceView: View {
                     content: reply,
                     channelLabel: channelLabel,
                     modelLabel: modelLabel
+                )
+                HubSyncService.shared.triggerAutoSyncIfEnabled(
+                    library: library,
+                    memoryStore: memoryStore,
+                    latestQuestionId: store.activeQuestionId
                 )
             } catch {
                 inlineChatError = error.localizedDescription
@@ -1591,6 +1699,11 @@ public struct ExamWorkspaceView: View {
         )
         try? memoryStore.addLedgerEntry(entry)
         inlineChatToast = "已沉淀至错因台账并更新跨 AI 长期记忆档案"
+        HubSyncService.shared.triggerAutoSyncIfEnabled(
+            library: library,
+            memoryStore: memoryStore,
+            latestQuestionId: store.activeQuestionId
+        )
     }
 
     private func shareThreadForOfficialApp(_ thread: QuestionChatThread) {
@@ -1609,6 +1722,11 @@ public struct ExamWorkspaceView: View {
             modelLabel: "订阅粘贴导入"
         )
         inlineChatToast = "已将官方 App 回复保存至当前题目对话"
+        HubSyncService.shared.triggerAutoSyncIfEnabled(
+            library: library,
+            memoryStore: memoryStore,
+            latestQuestionId: store.activeQuestionId
+        )
     }
 
     private func seedDemoMemoryIfUITesting(loaded: LoadedPDFPaper) {
