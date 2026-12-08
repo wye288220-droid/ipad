@@ -363,6 +363,7 @@ public struct InlineCanvasVoiceOverlay: View {
         .cornerRadius(AppTheme.outerRadius)
         .overlay(RoundedRectangle(cornerRadius: AppTheme.outerRadius).stroke(palette.activeBg.opacity(0.35), lineWidth: 1.2))
         .shadow(color: Color.black.opacity(0.16), radius: 12, x: 0, y: 4)
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier("inline_voice_diagnosis_card")
     }
 }
