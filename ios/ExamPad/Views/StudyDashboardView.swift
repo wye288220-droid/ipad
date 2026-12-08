@@ -411,23 +411,27 @@ public struct StudyDashboardView: View {
 
     private var trendPickerButtons: some View {
         HStack(spacing: 6) {
-            ForEach(TrendMetricKind.allCases) { kind in
-                let isSelected = selectedTrend == kind
-                Button {
-                    selectedTrend = kind
-                } label: {
-                    Text(kind.label)
-                        .font(.system(size: 11.5, weight: isSelected ? .semibold : .medium))
-                        .foregroundColor(isSelected ? palette.activeFg : palette.textPrimary)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 6)
-                        .background(isSelected ? palette.activeBg : palette.muted)
-                        .cornerRadius(AppTheme.innerRadius)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
+            ForEach(TrendMetricKind.allCases, id: \.self) { kind in
+                trendPickerButton(for: kind)
             }
         }
+    }
+
+    private func trendPickerButton(for kind: TrendMetricKind) -> some View {
+        let isSelected = (selectedTrend == kind)
+        return Button {
+            selectedTrend = kind
+        } label: {
+            Text(kind.label)
+                .font(.system(size: 11.5, weight: isSelected ? .semibold : .medium))
+                .foregroundColor(isSelected ? palette.activeFg : palette.textPrimary)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
+                .background(isSelected ? palette.activeBg : palette.muted)
+                .cornerRadius(AppTheme.innerRadius)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
     }
 
     private func heatmapFillColor(level: Int) -> Color {

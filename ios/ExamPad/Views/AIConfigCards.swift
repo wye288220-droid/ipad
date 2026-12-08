@@ -86,27 +86,31 @@ public struct AIConfigEditorView: View {
                 .font(.system(size: 11.5, weight: .semibold))
                 .foregroundColor(palette.textSecondary)
             HStack(spacing: 6) {
-                ForEach(AIReviewMode.allCases) { mode in
-                    let isSelected = config.preferredMode == mode
-                    Button {
-                        config.preferredMode = mode
-                        config.save()
-                    } label: {
-                        Text(mode.shortLabel)
-                            .font(.system(size: 12, weight: isSelected ? .semibold : .medium))
-                            .lineLimit(1)
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 7)
-                            .foregroundColor(isSelected ? palette.activeFg : palette.textPrimary)
-                            .background(isSelected ? palette.activeBg : palette.muted)
-                            .cornerRadius(AppTheme.innerRadius)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
+                ForEach(AIReviewMode.allCases, id: \.self) { mode in
+                    channelModeButton(for: mode)
                 }
             }
         }
         .frame(maxWidth: .infinity)
+    }
+
+    private func channelModeButton(for mode: AIReviewMode) -> some View {
+        let isSelected = config.preferredMode == mode
+        return Button {
+            config.preferredMode = mode
+            config.save()
+        } label: {
+            Text(mode.shortLabel)
+                .font(.system(size: 12, weight: isSelected ? .semibold : .medium))
+                .lineLimit(1)
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 7)
+                .foregroundColor(isSelected ? palette.activeFg : palette.textPrimary)
+                .background(isSelected ? palette.activeBg : palette.muted)
+                .cornerRadius(AppTheme.innerRadius)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
     }
 
     private var pauseThresholdBlock: some View {
@@ -116,25 +120,29 @@ public struct AIConfigEditorView: View {
                 .foregroundColor(palette.textSecondary)
             HStack(spacing: 6) {
                 ForEach(AIReviewConfig.allowedPauseThresholds, id: \.self) { sec in
-                    let isSelected = config.pauseThresholdSec == sec
-                    Button {
-                        config.pauseThresholdSec = sec
-                        config.save()
-                    } label: {
-                        Text("\(sec)s")
-                            .font(.system(size: 12, weight: isSelected ? .semibold : .medium))
-                            .monospacedDigit()
-                            .frame(width: 48)
-                            .padding(.vertical, 7)
-                            .foregroundColor(isSelected ? palette.activeFg : palette.textPrimary)
-                            .background(isSelected ? palette.activeBg : palette.muted)
-                            .cornerRadius(AppTheme.innerRadius)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
+                    pauseThresholdButton(for: sec)
                 }
             }
         }
+    }
+
+    private func pauseThresholdButton(for sec: Int) -> some View {
+        let isSelected = config.pauseThresholdSec == sec
+        return Button {
+            config.pauseThresholdSec = sec
+            config.save()
+        } label: {
+            Text("\(sec)s")
+                .font(.system(size: 12, weight: isSelected ? .semibold : .medium))
+                .monospacedDigit()
+                .frame(width: 48)
+                .padding(.vertical, 7)
+                .foregroundColor(isSelected ? palette.activeFg : palette.textPrimary)
+                .background(isSelected ? palette.activeBg : palette.muted)
+                .cornerRadius(AppTheme.innerRadius)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
     }
 
     private var cliGatewaySettingsCard: some View {
@@ -165,22 +173,8 @@ public struct AIConfigEditorView: View {
                     .font(.system(size: 11, weight: .medium))
                     .foregroundColor(palette.textSecondary)
                 HStack(spacing: 5) {
-                    ForEach(CLIBackendPreset.allCases) { backend in
-                        let isSelected = config.cliBackend == backend
-                        Button {
-                            config.cliBackend = backend
-                            config.save()
-                        } label: {
-                            Text(backend.label)
-                                .font(.system(size: 12, weight: isSelected ? .semibold : .medium))
-                                .frame(maxWidth: .infinity)
-                                .padding(.vertical, 7)
-                                .foregroundColor(isSelected ? palette.activeFg : palette.textPrimary)
-                                .background(isSelected ? palette.activeBg : palette.muted)
-                                .cornerRadius(AppTheme.innerRadius)
-                                .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
+                    ForEach(CLIBackendPreset.allCases, id: \.self) { backend in
+                        cliBackendButton(for: backend)
                     }
                 }
             }
@@ -262,6 +256,24 @@ public struct AIConfigEditorView: View {
         )
     }
 
+    private func cliBackendButton(for backend: CLIBackendPreset) -> some View {
+        let isSelected = config.cliBackend == backend
+        return Button {
+            config.cliBackend = backend
+            config.save()
+        } label: {
+            Text(backend.label)
+                .font(.system(size: 12, weight: isSelected ? .semibold : .medium))
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 7)
+                .foregroundColor(isSelected ? palette.activeFg : palette.textPrimary)
+                .background(isSelected ? palette.activeBg : palette.muted)
+                .cornerRadius(AppTheme.innerRadius)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
     private var apiDirectSettingsCard: some View {
         VStack(alignment: .leading, spacing: 9) {
             HStack {
@@ -281,21 +293,8 @@ public struct AIConfigEditorView: View {
             }
 
             HStack(spacing: 6) {
-                ForEach(AIAPIProvider.allCases) { provider in
-                    let isSelected = config.apiProvider == provider
-                    Button {
-                        switchProvider(to: provider)
-                    } label: {
-                        Text(provider.label)
-                            .font(.system(size: 12, weight: isSelected ? .semibold : .medium))
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 7)
-                            .foregroundColor(isSelected ? palette.activeFg : palette.textPrimary)
-                            .background(isSelected ? palette.activeBg : palette.muted)
-                            .cornerRadius(AppTheme.innerRadius)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
+                ForEach(AIAPIProvider.allCases, id: \.self) { provider in
+                    apiProviderButton(for: provider)
                 }
             }
 
@@ -374,6 +373,23 @@ public struct AIConfigEditorView: View {
             RoundedRectangle(cornerRadius: AppTheme.outerRadius)
                 .stroke(config.preferredMode == .apiDirect ? palette.activeBg : palette.border, lineWidth: config.preferredMode == .apiDirect ? 1.5 : 1)
         )
+    }
+
+    private func apiProviderButton(for provider: AIAPIProvider) -> some View {
+        let isSelected = config.apiProvider == provider
+        return Button {
+            switchProvider(to: provider)
+        } label: {
+            Text(provider.label)
+                .font(.system(size: 12, weight: isSelected ? .semibold : .medium))
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 7)
+                .foregroundColor(isSelected ? palette.activeFg : palette.textPrimary)
+                .background(isSelected ? palette.activeBg : palette.muted)
+                .cornerRadius(AppTheme.innerRadius)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
     }
 
     private var officialAppCard: some View {

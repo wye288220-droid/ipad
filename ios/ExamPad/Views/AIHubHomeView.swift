@@ -93,22 +93,8 @@ public struct AIHubHomeView: View {
                     .font(.system(size: 11.5, weight: .medium))
                     .foregroundColor(palette.textSecondary)
                 HStack(spacing: 8) {
-                    ForEach(AppAppearanceTheme.allCases) { item in
-                        let selected = themeSettings.theme == item
-                        Button {
-                            themeSettings.theme = item
-                        } label: {
-                            Text(item.label)
-                                .font(.system(size: 12.5, weight: selected ? .semibold : .medium))
-                                .frame(maxWidth: .infinity)
-                                .padding(.vertical, 8)
-                                .foregroundColor(selected ? palette.activeFg : palette.textPrimary)
-                                .background(selected ? palette.activeBg : palette.muted)
-                                .cornerRadius(AppTheme.innerRadius)
-                                .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel(item.label)
+                    ForEach(AppAppearanceTheme.allCases, id: \.self) { item in
+                        themeChipButton(for: item)
                     }
                 }
             }
@@ -118,22 +104,8 @@ public struct AIHubHomeView: View {
                     .font(.system(size: 11.5, weight: .medium))
                     .foregroundColor(palette.textSecondary)
                 HStack(spacing: 8) {
-                    ForEach(UIScalePreset.allCases) { preset in
-                        let selected = uiScalePreset == preset
-                        Button {
-                            uiScalePreset = preset
-                            preset.save()
-                        } label: {
-                            Text(preset.label)
-                                .font(.system(size: 12, weight: selected ? .semibold : .medium))
-                                .frame(maxWidth: .infinity)
-                                .padding(.vertical, 7)
-                                .foregroundColor(selected ? palette.activeFg : palette.textPrimary)
-                                .background(selected ? palette.activeBg : palette.muted)
-                                .cornerRadius(AppTheme.innerRadius)
-                                .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
+                    ForEach(UIScalePreset.allCases, id: \.self) { preset in
+                        scaleChipButton(for: preset)
                     }
                 }
             }
@@ -243,5 +215,41 @@ public struct AIHubHomeView: View {
         .background(palette.surface)
         .cornerRadius(AppTheme.outerRadius)
         .overlay(RoundedRectangle(cornerRadius: AppTheme.outerRadius).stroke(palette.border, lineWidth: 1))
+    }
+
+    private func themeChipButton(for item: AppAppearanceTheme) -> some View {
+        let selected = (themeSettings.theme == item)
+        return Button {
+            themeSettings.theme = item
+        } label: {
+            Text(item.label)
+                .font(.system(size: 12.5, weight: selected ? .semibold : .medium))
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 8)
+                .foregroundColor(selected ? palette.activeFg : palette.textPrimary)
+                .background(selected ? palette.activeBg : palette.muted)
+                .cornerRadius(AppTheme.innerRadius)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(item.label)
+    }
+
+    private func scaleChipButton(for preset: UIScalePreset) -> some View {
+        let selected = (uiScalePreset == preset)
+        return Button {
+            uiScalePreset = preset
+            preset.save()
+        } label: {
+            Text(preset.label)
+                .font(.system(size: 12, weight: selected ? .semibold : .medium))
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 7)
+                .foregroundColor(selected ? palette.activeFg : palette.textPrimary)
+                .background(selected ? palette.activeBg : palette.muted)
+                .cornerRadius(AppTheme.innerRadius)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
     }
 }

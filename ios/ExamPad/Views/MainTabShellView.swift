@@ -1,6 +1,6 @@
 import SwiftUI
 
-public enum MainShellTab: String, CaseIterable, Identifiable {
+public enum MainShellTab: String, CaseIterable, Identifiable, Hashable {
     case papers
     case dashboard
     case aiHub
@@ -114,29 +114,8 @@ public struct MainTabShellView: View {
     private var bottomMainTabBar: some View {
         HStack(spacing: 10) {
             Spacer(minLength: 4)
-            ForEach(MainShellTab.allCases) { tab in
-                let isSelected = selectedTab == tab
-                Button {
-                    selectedTab = tab
-                    if tab == .papers || tab == .dashboard {
-                        library.reload()
-                    }
-                } label: {
-                    HStack(spacing: 7) {
-                        Image(systemName: tab.systemImage)
-                            .font(.system(size: 14, weight: .semibold))
-                        Text(tab.label)
-                            .font(.system(size: 13.5, weight: isSelected ? .semibold : .medium))
-                    }
-                    .foregroundColor(isSelected ? palette.activeFg : palette.textPrimary)
-                    .frame(minWidth: 120, height: 42)
-                    .padding(.horizontal, 16)
-                    .background(isSelected ? palette.activeBg : Color.clear)
-                    .cornerRadius(AppTheme.innerRadius)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(tab.label)
+            ForEach(MainShellTab.allCases, id: \.self) { tab in
+                mainTabButton(for: tab)
             }
             Spacer(minLength: 4)
         }
@@ -144,6 +123,31 @@ public struct MainTabShellView: View {
         .padding(.bottom, 2)
         .background(palette.surface.ignoresSafeArea(edges: .bottom))
         .overlay(Rectangle().frame(height: 1).foregroundColor(palette.border), alignment: .top)
+    }
+
+    private func mainTabButton(for tab: MainShellTab) -> some View {
+        let isSelected = (selectedTab == tab)
+        return Button {
+            selectedTab = tab
+            if tab == .papers || tab == .dashboard {
+                library.reload()
+            }
+        } label: {
+            HStack(spacing: 7) {
+                Image(systemName: tab.systemImage)
+                    .font(.system(size: 14, weight: .semibold))
+                Text(tab.label)
+                    .font(.system(size: 13.5, weight: isSelected ? .semibold : .medium))
+            }
+            .foregroundColor(isSelected ? palette.activeFg : palette.textPrimary)
+            .frame(minWidth: 120, height: 42)
+            .padding(.horizontal, 16)
+            .background(isSelected ? palette.activeBg : Color.clear)
+            .cornerRadius(AppTheme.innerRadius)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(tab.label)
     }
 
     private func openPaperInWorkspace(record: PaperRecord, forceNewSession: Bool) {
