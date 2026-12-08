@@ -1,24 +1,30 @@
 import SwiftUI
 import UIKit
 
-/// 主界面 3 · 模型与记忆：三通道模型配置 + 护眼主题与手写偏好 + 跨 AI 学习记忆与复盘档案
+/// 主界面 3 · 模型与记忆：跨助手数据互联（MCP / OpenAPI / 深度链接）+ 三通道模型配置 + 护眼主题与跨 AI 学习记忆
 public struct AIHubHomeView: View {
+    @ObservedObject public var library: PaperLibrary
     @ObservedObject public var themeSettings: ThemeSettings
     @ObservedObject public var memoryStore: LearningMemoryStore
     @ObservedObject public var reportStore: AIReportStore
+    @ObservedObject private var hubSync = HubSyncService.shared
 
     @State private var config: AIReviewConfig = AIReviewConfig.loadSaved()
     @State private var uiScalePreset: UIScalePreset = UIScalePreset.loadSaved()
     @State private var seamlessMerge: Bool = SeamlessMergeSettings.isEnabled()
     @State private var pencilOnly: Bool = PencilOnlySettings.isEnabled()
+    @State private var autoHubSync: Bool = HubSyncSettings.isAutoSyncEnabled()
     @State private var customNotesDraft: String = ""
     @State private var memoryToast: String?
+    @State private var hubToast: String?
 
     public init(
+        library: PaperLibrary,
         themeSettings: ThemeSettings,
         memoryStore: LearningMemoryStore,
         reportStore: AIReportStore
     ) {
+        self.library = library
         self.themeSettings = themeSettings
         self.memoryStore = memoryStore
         self.reportStore = reportStore
@@ -32,6 +38,7 @@ public struct AIHubHomeView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 10) {
                 headerRow
+                crossAssistantHubCard
                 AIConfigEditorView(config: $config, palette: palette, sideBySideThreshold: 640)
 
                 ViewThatFits(in: .horizontal) {
@@ -50,7 +57,7 @@ public struct AIHubHomeView: View {
                 }
             }
             .padding(.horizontal, 20)
-            .padding(.vertical, 12)
+            .padding(.vertical, 10)
         }
         .background(palette.canvasBg.ignoresSafeArea())
         .onAppear {
@@ -58,18 +65,19 @@ public struct AIHubHomeView: View {
             uiScalePreset = UIScalePreset.loadSaved()
             seamlessMerge = SeamlessMergeSettings.isEnabled()
             pencilOnly = PencilOnlySettings.isEnabled()
+            autoHubSync = HubSyncSettings.isAutoSyncEnabled()
             customNotesDraft = memoryStore.userCustomNotes
         }
     }
 
     private var headerRow: some View {
         HStack(alignment: .center, spacing: 12) {
-            VStack(alignment: .leading, spacing: 3) {
+            VStack(alignment: .leading, spacing: 2) {
                 Text("模型与记忆")
-                    .font(.system(size: 24, weight: .bold))
+                    .font(.system(size: 22, weight: .bold))
                     .foregroundColor(palette.textPrimary)
-                Text("集中配置 CLI 网关 / API 直连 / 官方 App 通道，全局护眼主题与跨 AI 通用学习记忆")
-                    .font(.system(size: 12.5))
+                Text("跨助手数据互联（MCP / OpenAPI / 深度链接）、三通道模型网关与跨 AI 通用学习记忆")
+                    .font(.system(size: 12))
                     .foregroundColor(palette.textSecondary)
             }
             Spacer()
@@ -80,6 +88,182 @@ public struct AIHubHomeView: View {
                 .padding(.vertical, 6)
                 .background(palette.activeBg)
                 .cornerRadius(AppTheme.innerRadius)
+        }
+    }
+
+    // MARK: - v1.5 跨助手数据互联（MCP / OpenAPI / 深度链接）
+    private var crossAssistantHubCard: some View {
+        let mcpAddress = HubSyncService.buildMCPAddress(from: config.gatewayURL)
+        return VStack(alignment: .leading, spacing: 8) {
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 10) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("跨助手数据互联（MCP / OpenAPI / 深度链接）")
+                            .font(.system(size: 13.5, weight: .semibold))
+                            .foregroundColor(palette.textPrimary)
+                        Text("同步状态：\(hubSync.lastSyncStatus)")
+                            .font(.system(size: 11))
+                            .monospacedDigit()
+                            .foregroundColor(palette.textSecondary)
+                            .lineLimit(1)
+                    }
+                    Spacer()
+                    Toggle("自动同步到 AI 数据中心", isOn: $autoHubSync)
+                        .toggleStyle(.switch)
+                        .labelsHidden()
+                    Text("自动同步到 AI 数据中心")
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundColor(palette.textPrimary)
+                        .onChange(of: autoHubSync) { _, val in
+                            HubSyncSettings.setAutoSyncEnabled(val)
+                        }
+                    Button {
+                        triggerManualSync()
+                    } label: {
+                        Text(hubSync.isSyncing ? "同步中..." : "立即同步数据")
+                            .font(.system(size: 11.5, weight: .semibold))
+                            .foregroundColor(palette.activeFg)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 6)
+                            .background(palette.activeBg)
+                            .cornerRadius(AppTheme.innerRadius)
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(hubSync.isSyncing)
+                }
+                .frame(minWidth: 680)
+
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("跨助手数据互联（MCP / OpenAPI / 深度链接）")
+                        .font(.system(size: 13.5, weight: .semibold))
+                        .foregroundColor(palette.textPrimary)
+                    Text("同步状态：\(hubSync.lastSyncStatus)")
+                        .font(.system(size: 11))
+                        .foregroundColor(palette.textSecondary)
+                    HStack {
+                        Toggle("自动同步到 AI 数据中心", isOn: $autoHubSync)
+                            .font(.system(size: 11.5))
+                            .foregroundColor(palette.textPrimary)
+                            .onChange(of: autoHubSync) { _, val in
+                                HubSyncSettings.setAutoSyncEnabled(val)
+                            }
+                        Button {
+                            triggerManualSync()
+                        } label: {
+                            Text(hubSync.isSyncing ? "同步中..." : "立即同步数据")
+                                .font(.system(size: 11.5, weight: .semibold))
+                                .foregroundColor(palette.activeFg)
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 6)
+                                .background(palette.activeBg)
+                                .cornerRadius(AppTheme.innerRadius)
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(hubSync.isSyncing)
+                    }
+                }
+            }
+
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 8) {
+                    mcpCopyPill(mcpAddress: mcpAddress)
+                    Spacer(minLength: 4)
+                    deepLinkQuickButtons
+                }
+                .frame(minWidth: 680)
+
+                VStack(alignment: .leading, spacing: 6) {
+                    mcpCopyPill(mcpAddress: mcpAddress)
+                    deepLinkQuickButtons
+                }
+            }
+
+            if let hubToast {
+                Text(hubToast)
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundColor(palette.textPrimary)
+            }
+        }
+        .padding(11)
+        .background(palette.surface)
+        .cornerRadius(AppTheme.outerRadius)
+        .overlay(RoundedRectangle(cornerRadius: AppTheme.outerRadius).stroke(palette.border, lineWidth: 1))
+    }
+
+    private func mcpCopyPill(mcpAddress: String) -> some View {
+        HStack(spacing: 6) {
+            Image(systemName: "link")
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundColor(palette.textSecondary)
+            Text("MCP 地址: \(mcpAddress)")
+                .font(.system(size: 11.5, design: .monospaced))
+                .foregroundColor(palette.textPrimary)
+                .lineLimit(1)
+            Button("复制 MCP 地址") {
+                UIPasteboard.general.string = mcpAddress
+                hubToast = "已复制 MCP 地址与 OpenAPI 网关前缀到剪贴板"
+            }
+            .font(.system(size: 11, weight: .semibold))
+            .foregroundColor(palette.textPrimary)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 4)
+            .background(palette.surface)
+            .cornerRadius(AppTheme.innerRadius)
+            .overlay(RoundedRectangle(cornerRadius: AppTheme.innerRadius).stroke(palette.border, lineWidth: 1))
+            .buttonStyle(.plain)
+        }
+        .padding(.horizontal, 9)
+        .padding(.vertical, 5)
+        .background(palette.muted)
+        .cornerRadius(AppTheme.innerRadius)
+    }
+
+    private var deepLinkQuickButtons: some View {
+        HStack(spacing: 6) {
+            Button {
+                DeepLinkState.shared.dispatch(.continueLast)
+            } label: {
+                Text("继续做题 (exampad://continue)")
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundColor(palette.textPrimary)
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 6)
+                    .background(palette.muted)
+                    .cornerRadius(AppTheme.innerRadius)
+                    .overlay(RoundedRectangle(cornerRadius: AppTheme.innerRadius).stroke(palette.border, lineWidth: 1))
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("继续做题链接")
+
+            Button {
+                DeepLinkState.shared.dispatch(.todayTask)
+            } label: {
+                Text("今日任务 (exampad://today)")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundColor(palette.activeFg)
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 6)
+                    .background(palette.activeBg)
+                    .cornerRadius(AppTheme.innerRadius)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("今日任务链接")
+        }
+    }
+
+    private func triggerManualSync() {
+        Task { @MainActor in
+            let res = await hubSync.syncNow(
+                library: library,
+                memoryStore: memoryStore,
+                config: config
+            )
+            switch res {
+            case .success(let summaryText):
+                hubToast = "同步成功：\(summaryText)"
+            case .failure(let err):
+                hubToast = err.localizedDescription
+            }
         }
     }
 
@@ -170,6 +354,10 @@ public struct AIHubHomeView: View {
                 Button("保存记忆") {
                     try? memoryStore.saveUserCustomNotes(customNotesDraft)
                     memoryToast = "已保存个人备考记忆"
+                    HubSyncService.shared.triggerAutoSyncIfEnabled(
+                        library: library,
+                        memoryStore: memoryStore
+                    )
                 }
                 .font(.system(size: 11.5, weight: .semibold))
                 .foregroundColor(palette.activeFg)

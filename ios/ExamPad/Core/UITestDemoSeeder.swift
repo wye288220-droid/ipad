@@ -13,13 +13,14 @@ public enum UITestDemoSeeder {
         now: Date = Date()
     ) {
         let args = ProcessInfo.processInfo.arguments
+        let isV15 = args.contains("-UITestV15SeedDemo")
         let isV14 = args.contains("-UITestV14SeedDemo")
         let isV13 = args.contains("-UITestV13SeedDemo")
-        guard isV14 || isV13 else { return }
+        guard isV15 || isV14 || isV13 else { return }
         guard !hasSeededInProcess else { return }
         hasSeededInProcess = true
 
-        if isV14 {
+        if isV14 || isV15 {
             themeSettings?.theme = .light
             PencilOnlySettings.setEnabled(true)
         }
@@ -298,14 +299,14 @@ public enum UITestDemoSeeder {
             _ = try? memoryStore.appendTurn(
                 threadId: t.id,
                 role: .user,
-                content: "这道题我反复涂改了两次，为什么总是把上升/下降选反？",
+                content: "【思路路径对照】我口述一下刚才的做题顺序：先看了表格 2025 年高技术产业利润率 16.4%、2024 年 15.7%，算出差值 0.7%，但写到末尾不确定谁比谁高，擦改了两遍还是错选成了上升。",
                 channelLabel: "CLI 网关",
                 modelLabel: "codex"
             )
             _ = try? memoryStore.appendTurn(
                 threadId: t.id,
                 role: .assistant,
-                content: "快速防错法：在题干年份下画箭头 `24 → 25 (+0.7%)`，题问 2024 相对 2025 则逆箭头即 **下降 0.7 个百分点（B）**。",
+                content: "1. **思路与笔迹偏差对照**：蓝笔阶段 16.4% - 15.7% 计算正确，但红笔在选项框前停笔 18s 并擦改两次，根因是未把时间基准「2024 比 2025」标到表格旁。\n2. **最短正确路径**：先标 `24 → 25 (+0.7%)`，题问 2024 相对 2025 直接取逆箭头 **下降 0.7 个百分点（选 B）**。\n3. **避坑口诀**：年份箭头写纸边，逆向提问反着选。",
                 channelLabel: "CLI 网关",
                 modelLabel: "codex"
             )

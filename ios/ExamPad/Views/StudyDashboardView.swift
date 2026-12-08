@@ -30,7 +30,7 @@ public struct StudyDashboardView: View {
         )
 
         ScrollView {
-            VStack(alignment: .leading, spacing: 10) {
+            VStack(alignment: .leading, spacing: 8) {
                 headerRow(metrics: metrics)
                 kpiGrid(metrics: metrics)
 
@@ -43,7 +43,7 @@ public struct StudyDashboardView: View {
                     }
                     .frame(minWidth: 740)
 
-                    VStack(alignment: .leading, spacing: 10) {
+                    VStack(alignment: .leading, spacing: 8) {
                         heatmapCard(metrics: metrics)
                         moduleBreakdownCard(metrics: metrics)
                     }
@@ -52,7 +52,7 @@ public struct StudyDashboardView: View {
                 trendChartCard(metrics: metrics)
             }
             .padding(.horizontal, 20)
-            .padding(.vertical, 12)
+            .padding(.vertical, 10)
         }
         .background(palette.canvasBg.ignoresSafeArea())
     }
@@ -85,15 +85,30 @@ public struct StudyDashboardView: View {
     }
 
     private func kpiGrid(metrics: StudyDashboardMetrics) -> some View {
-        LazyVGrid(
-            columns: [GridItem(.adaptive(minimum: 180, maximum: 320), spacing: 12)],
-            spacing: 12
-        ) {
-            kpiCard(title: "连续打卡", value: "\(metrics.streakDays) 天", foot: metrics.checkedInToday ? "保持每日节奏" : "今日完成 1 题即可延续")
-            kpiCard(title: "累计刷题场次", value: "\(metrics.totalSessions) 场", foot: "涵盖模考与自由练习")
-            kpiCard(title: "累计刷题时长", value: metrics.formattedTotalDuration, foot: "单调时钟精准统计")
-            kpiCard(title: "错题记忆档案", value: "\(metrics.totalMistakeMemories) 条", foot: "按模块持续沉淀防错规律")
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 12) {
+                kpiCardsContent(metrics: metrics)
+            }
+            .frame(minWidth: 680)
+
+            LazyVGrid(
+                columns: [
+                    GridItem(.flexible(), spacing: 12),
+                    GridItem(.flexible(), spacing: 12)
+                ],
+                spacing: 10
+            ) {
+                kpiCardsContent(metrics: metrics)
+            }
         }
+    }
+
+    @ViewBuilder
+    private func kpiCardsContent(metrics: StudyDashboardMetrics) -> some View {
+        kpiCard(title: "连续打卡", value: "\(metrics.streakDays) 天", foot: metrics.checkedInToday ? "保持每日节奏" : "今日完成 1 题即可延续")
+        kpiCard(title: "累计刷题场次", value: "\(metrics.totalSessions) 场", foot: "涵盖模考与自由练习")
+        kpiCard(title: "累计刷题时长", value: metrics.formattedTotalDuration, foot: "单调时钟精准统计")
+        kpiCard(title: "错题记忆档案", value: "\(metrics.totalMistakeMemories) 条", foot: "按模块持续沉淀防错规律")
     }
 
     private func kpiCard(title: String, value: String, foot: String) -> some View {
@@ -144,10 +159,10 @@ public struct StudyDashboardView: View {
                 }
             }
 
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 5), count: 7), spacing: 5) {
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 5), count: 7), spacing: 4) {
                 ForEach(0..<leadingPad, id: \.self) { _ in
                     Color.clear
-                        .frame(height: 25)
+                        .frame(height: 22)
                 }
                 ForEach(metrics.heatmapDays) { cell in
                     ZStack {
@@ -158,7 +173,7 @@ public struct StudyDashboardView: View {
                             .monospacedDigit()
                             .foregroundColor(heatmapTextColor(level: cell.intensityLevel))
                     }
-                    .frame(height: 25)
+                    .frame(height: 22)
                     .overlay(
                         RoundedRectangle(cornerRadius: 6)
                             .stroke(cell.isToday ? Color(hex: "#2563EB") : palette.border.opacity(0.6), lineWidth: cell.isToday ? 1.8 : 0.8)
@@ -386,7 +401,7 @@ public struct StudyDashboardView: View {
                             )
                         }
                     }
-                    .frame(height: 126)
+                    .frame(height: 106)
 
                     // X 轴日期/题目标签
                     HStack(spacing: 4) {
@@ -404,7 +419,7 @@ public struct StudyDashboardView: View {
                 }
             }
         }
-        .padding(12)
+        .padding(10)
         .background(palette.surface)
         .cornerRadius(AppTheme.outerRadius)
         .overlay(RoundedRectangle(cornerRadius: AppTheme.outerRadius).stroke(palette.border, lineWidth: 1))

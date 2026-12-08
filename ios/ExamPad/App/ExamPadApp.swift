@@ -8,6 +8,7 @@ struct ExamPadApp: App {
     @StateObject private var themeSettings = ThemeSettings()
     @StateObject private var memoryStore = LearningMemoryStore()
     @StateObject private var reportStore = AIReportStore()
+    @ObservedObject private var deepLinkState = DeepLinkState.shared
 
     init() {
         let lib = PaperLibrary()
@@ -26,12 +27,20 @@ struct ExamPadApp: App {
                 reportStore: reportStore
             )
             .preferredColorScheme(themeSettings.theme == .dark ? .dark : .light)
+            .onOpenURL { url in
+                _ = deepLinkState.handleIncomingURL(url)
+            }
         }
         .onChange(of: scenePhase) { _, newPhase in
             if newPhase == .background || newPhase == .inactive {
                 store.flush(force: true)
                 if store.startTs != nil {
                     try? library.saveSessionSnapshot(store.makeSnapshot())
+                    HubSyncService.shared.triggerAutoSyncIfEnabled(
+                        library: library,
+                        memoryStore: memoryStore,
+                        latestQuestionId: store.activeQuestionId
+                    )
                 }
             }
         }

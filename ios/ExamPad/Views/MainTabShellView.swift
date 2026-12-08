@@ -31,9 +31,13 @@ public struct MainTabShellView: View {
     @ObservedObject public var themeSettings: ThemeSettings
     @ObservedObject public var memoryStore: LearningMemoryStore
     @ObservedObject public var reportStore: AIReportStore
+    @ObservedObject private var deepLinkState = DeepLinkState.shared
 
     @State private var selectedTab: MainShellTab = .papers
     @State private var isWorkspacePresented: Bool = false
+    @State private var workspaceLaunchBanner: String? = nil
+    @State private var workspaceInitialQuestionId: String? = nil
+    @State private var workspaceOpenChatOnLaunch: Bool = false
 
     public init(
         store: SessionStore,
@@ -62,6 +66,14 @@ public struct MainTabShellView: View {
                     themeSettings: themeSettings,
                     memoryStore: memoryStore,
                     reportStore: reportStore,
+                    launchBanner: workspaceLaunchBanner,
+                    initialQuestionId: workspaceInitialQuestionId,
+                    openChatOnLaunch: workspaceOpenChatOnLaunch,
+                    onConsumeLaunchOptions: {
+                        workspaceLaunchBanner = nil
+                        workspaceInitialQuestionId = nil
+                        workspaceOpenChatOnLaunch = false
+                    },
                     onExitWorkspace: {
                         withAnimation(.easeInOut(duration: 0.22)) {
                             isWorkspacePresented = false
@@ -92,6 +104,7 @@ public struct MainTabShellView: View {
                             )
                         case .aiHub:
                             AIHubHomeView(
+                                library: library,
                                 themeSettings: themeSettings,
                                 memoryStore: memoryStore,
                                 reportStore: reportStore
@@ -108,7 +121,80 @@ public struct MainTabShellView: View {
         }
         .onAppear {
             UITestDemoSeeder.seedIfNeeded(library: library, memoryStore: memoryStore, themeSettings: themeSettings)
+            consumePendingDeepLinkIfNeeded()
         }
+        .onChange(of: deepLinkState.pendingRoute) { _, _ in
+            consumePendingDeepLinkIfNeeded()
+        }
+    }
+
+    private func consumePendingDeepLinkIfNeeded() {
+        guard let route = deepLinkState.consumePendingRoute() else { return }
+        handleDeepLinkRoute(route)
+    }
+
+    private func handleDeepLinkRoute(_ route: ExamDeepLinkRoute) {
+        library.reload()
+        switch route {
+        case .dashboard:
+            withAnimation(.easeInOut(duration: 0.2)) {
+                isWorkspacePresented = false
+                selectedTab = .dashboard
+            }
+        case .models:
+            withAnimation(.easeInOut(duration: 0.2)) {
+                isWorkspacePresented = false
+                selectedTab = .aiHub
+            }
+        case .continueLast:
+            workspaceLaunchBanner = "已通过快捷指令恢复上次做题进度"
+            workspaceInitialQuestionId = nil
+            workspaceOpenChatOnLaunch = false
+            openLatestOrMockPaper(preferToday: false)
+        case .todayTask:
+            workspaceLaunchBanner = "今日任务已就绪，可直接落笔开考"
+            workspaceInitialQuestionId = nil
+            workspaceOpenChatOnLaunch = false
+            openLatestOrMockPaper(preferToday: true)
+        case .openPaper(let paperHash, let questionId, let openChat):
+            workspaceInitialQuestionId = questionId
+            workspaceOpenChatOnLaunch = openChat
+            workspaceLaunchBanner = questionId.map { "已定位至 \($0.uppercased())" } ?? "已打开目标试卷"
+            if let paperHash,
+               let target = library.papers.first(where: { $0.paperHash == paperHash || $0.paperHash.hasPrefix(paperHash) }) {
+                openPaperInWorkspace(record: target, forceNewSession: false)
+            } else {
+                openLatestOrMockPaper(preferToday: false)
+            }
+        }
+    }
+
+    private func openLatestOrMockPaper(preferToday: Bool) {
+        if preferToday {
+            let todayStart = StudyDashboardMetrics.defaultCalendar.startOfDay(for: Date())
+            let todayMs = Int64((todayStart.timeIntervalSince1970 * 1000.0).rounded())
+            if let todaySession = library.sessions
+                .filter({ $0.endTs == nil && $0.updatedAt >= todayMs })
+                .sorted(by: { $0.updatedAt > $1.updatedAt })
+                .first,
+               let record = library.papers.first(where: { $0.paperHash == todaySession.paperHash || $0.paperTitle == todaySession.paperTitle }) {
+                openPaperInWorkspace(record: record, forceNewSession: false)
+                return
+            }
+        }
+        if let activeSession = library.sessions
+            .filter({ $0.endTs == nil })
+            .sorted(by: { $0.updatedAt > $1.updatedAt })
+            .first,
+           let record = library.papers.first(where: { $0.paperHash == activeSession.paperHash || $0.paperTitle == activeSession.paperTitle }) {
+            openPaperInWorkspace(record: record, forceNewSession: false)
+            return
+        }
+        if let firstPaper = library.papers.first {
+            openPaperInWorkspace(record: firstPaper, forceNewSession: false)
+            return
+        }
+        openBuiltInMockPaperInWorkspace()
     }
 
     private var bottomMainTabBar: some View {
