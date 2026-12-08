@@ -21,6 +21,7 @@ public struct PapersHomeView: View {
 
     public let onOpenPaper: (_ record: PaperRecord, _ forceNewSession: Bool) -> Void
     public let onLoadBuiltInMockPaper: () -> Void
+    public let onLaunchSpacedRedo: ((_ items: [SpacedReviewItem]) -> Void)?
 
     @State private var searchText: String = ""
     @State private var showPdfImporter: Bool = false
@@ -41,7 +42,8 @@ public struct PapersHomeView: View {
         answerKeyStore: AnswerKeyStore? = nil,
         spacedReviewStore: SpacedReviewStore? = nil,
         onOpenPaper: @escaping (_ record: PaperRecord, _ forceNewSession: Bool) -> Void,
-        onLoadBuiltInMockPaper: @escaping () -> Void
+        onLoadBuiltInMockPaper: @escaping () -> Void,
+        onLaunchSpacedRedo: ((_ items: [SpacedReviewItem]) -> Void)? = nil
     ) {
         self.library = library
         self.themeSettings = themeSettings
@@ -49,6 +51,7 @@ public struct PapersHomeView: View {
         self.spacedReviewStore = spacedReviewStore ?? SpacedReviewStore()
         self.onOpenPaper = onOpenPaper
         self.onLoadBuiltInMockPaper = onLoadBuiltInMockPaper
+        self.onLaunchSpacedRedo = onLaunchSpacedRedo
     }
 
     private var palette: ThemePalette {
@@ -187,7 +190,7 @@ public struct PapersHomeView: View {
 
                 Text(targetList.isEmpty
                      ? "录入试卷答案并交卷自动判分后，可将错题一键加入 1/3/7 天遗忘曲线空白二刷或导出 A4 错题本 PDF。"
-                     : "分阶队列：+1天巩固 \(s0) 题 · +3天强化 \(s1) 题 · +7天验收 \(s2) 题（打开空白稿纸重做，默认不剧透旧错因）")
+                     : "分阶队列：+1天巩固 \(s0) 题 · +3天强化 \(s1) 题 · +7天验收 \(s2) 题（自动含资料分析完整材料重拼直入主画布）")
                     .font(.system(size: 11.5))
                     .foregroundColor(palette.textSecondary)
                     .lineLimit(2)
@@ -202,7 +205,11 @@ public struct PapersHomeView: View {
                         feedbackBanner = "当前暂无待二刷错题，先打开试卷交卷判分后即可加入计划。"
                         return
                     }
-                    redoLaunchSession = RedoLaunchSession(items: items)
+                    if let onLaunchSpacedRedo {
+                        onLaunchSpacedRedo(items)
+                    } else {
+                        redoLaunchSession = RedoLaunchSession(items: items)
+                    }
                 } label: {
                     HStack(spacing: 5) {
                         Image(systemName: "pencil.tip.crop.circle")

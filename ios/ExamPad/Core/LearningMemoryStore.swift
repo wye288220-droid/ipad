@@ -1,5 +1,5 @@
 import Foundation
-import CoreGraphics
+import Combine
 
 /// 画布矩形的 Codable 轻量包装（兼容 JSON / JSONL 持久化）
 public struct CanvasRectData: Codable, Equatable, Hashable, Sendable {
@@ -153,6 +153,7 @@ public final class LearningMemoryStore: ObservableObject {
     @Published public private(set) var ledger: [MistakeLedgerEntry] = []
     @Published public private(set) var userCustomNotes: String = ""
     @Published public private(set) var learnerMemoryMarkdown: String = ""
+    private var typeMasterySectionMarkdown: String = ""
 
     private static let userNotesStartMarker = "<!-- USER_MEMORY_START -->"
     private static let userNotesEndMarker = "<!-- USER_MEMORY_END -->"
@@ -318,6 +319,11 @@ public final class LearningMemoryStore: ObservableObject {
         rebuildAndSaveMemoryMarkdown()
     }
 
+    public func updateTypeMasteryMarkdownSection(_ section: String) {
+        typeMasterySectionMarkdown = section.trimmingCharacters(in: .whitespacesAndNewlines)
+        rebuildAndSaveMemoryMarkdown()
+    }
+
     public func saveUserCustomNotes(_ notes: String) throws {
         userCustomNotes = notes.trimmingCharacters(in: .whitespacesAndNewlines)
         rebuildAndSaveMemoryMarkdown()
@@ -416,6 +422,11 @@ public final class LearningMemoryStore: ObservableObject {
             }
         } else {
             lines.append("- 暂无错因台账，在画布批注或复盘后点击「存入学习记忆」即可自动沉淀。")
+        }
+
+        if !typeMasterySectionMarkdown.isEmpty {
+            lines.append("")
+            lines.append(typeMasterySectionMarkdown)
         }
 
         learnerMemoryMarkdown = lines.joined(separator: "\n") + "\n"

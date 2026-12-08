@@ -12,18 +12,20 @@ public enum UITestDemoSeeder {
         themeSettings: ThemeSettings? = nil,
         answerKeyStore: AnswerKeyStore? = nil,
         spacedReviewStore: SpacedReviewStore? = nil,
+        typeMasteryStore: TypeMasteryStore? = nil,
         now: Date = Date()
     ) {
         let args = ProcessInfo.processInfo.arguments
+        let isV17 = args.contains("-UITestV17SeedDemo")
         let isV16 = args.contains("-UITestV16SeedDemo")
         let isV15 = args.contains("-UITestV15SeedDemo")
         let isV14 = args.contains("-UITestV14SeedDemo")
         let isV13 = args.contains("-UITestV13SeedDemo")
-        guard isV16 || isV15 || isV14 || isV13 else { return }
+        guard isV17 || isV16 || isV15 || isV14 || isV13 else { return }
         guard !hasSeededInProcess else { return }
         hasSeededInProcess = true
 
-        if isV14 || isV15 || isV16 {
+        if isV14 || isV15 || isV16 || isV17 {
             themeSettings?.theme = .light
             PencilOnlySettings.setEnabled(true)
         }
@@ -61,11 +63,20 @@ public enum UITestDemoSeeder {
             now: now
         )
 
-        if isV16 {
+        if isV16 || isV17 {
             seedV16GradingAndSpacedReview(
                 loadedMock: loadedMock,
                 answerKeyStore: answerKeyStore,
                 spacedReviewStore: spacedReviewStore,
+                now: now
+            )
+        }
+
+        if isV17 {
+            seedV17TypeMasteryAndVoice(
+                loadedMock: loadedMock,
+                memoryStore: memoryStore,
+                typeMasteryStore: typeMasteryStore ?? TypeMasteryStore.shared,
                 now: now
             )
         }
@@ -212,13 +223,15 @@ public enum UITestDemoSeeder {
             simOffsetMs += 48_000
             _ = tempStore.selectAnswer(.A)
             _ = tempStore.switchToQuestion("q004", isRollback: false)
-            simOffsetMs += 20_000
+            simOffsetMs += 15_000
             _ = tempStore.switchToQuestion("q005", isRollback: false)
-            simOffsetMs += 32_000
+            simOffsetMs += 26_000
             _ = tempStore.selectAnswer(.C)
-            _ = tempStore.switchToQuestion("q001", isRollback: false)
+            _ = tempStore.switchToQuestion("q001", isRollback: true)
 
-            try? library.saveSessionSnapshot(tempStore.makeSnapshot())
+            _ = tempStore.flush(force: true)
+            let snap = tempStore.makeSnapshot()
+            try? library.saveSessionSnapshot(snap)
         }
     }
 
@@ -376,8 +389,11 @@ public enum UITestDemoSeeder {
             let nowMs = Int64((now.timeIntervalSince1970 * 1000.0).rounded())
             let dueMs = nowMs - 3_600_000
             let r1 = GradingEngine.resolveQuestionCanvasRect(questionNumber: 1, strokeBox: nil, slices: loadedMock.slices)
+            let p1 = GradingEngine.resolvePassageCanvasRect(questionNumber: 1, moduleTag: "资料分析", questionRect: r1, slices: loadedMock.slices)
             let r2 = GradingEngine.resolveQuestionCanvasRect(questionNumber: 2, strokeBox: nil, slices: loadedMock.slices)
+            let p2 = GradingEngine.resolvePassageCanvasRect(questionNumber: 2, moduleTag: "资料分析", questionRect: r2, slices: loadedMock.slices)
             let r3 = GradingEngine.resolveQuestionCanvasRect(questionNumber: 3, strokeBox: nil, slices: loadedMock.slices)
+            let p3 = GradingEngine.resolvePassageCanvasRect(questionNumber: 3, moduleTag: "资料分析", questionRect: r3, slices: loadedMock.slices)
 
             let demoItems: [SpacedReviewItem] = [
                 SpacedReviewItem(
@@ -388,6 +404,8 @@ public enum UITestDemoSeeder {
                     questionLabel: "第 1 题（高技术比重差）",
                     moduleTag: "资料分析",
                     canvasRect: CodableRect(r1),
+                    passageRect: p1.map { CodableRect($0) },
+                    questionType: "两期比重差",
                     wrongOption: "A",
                     correctOption: "B",
                     errorReason: "审题未标「2024 年比 2025 年」逆向基准，导致上升/下降选反。",
@@ -404,6 +422,8 @@ public enum UITestDemoSeeder {
                     questionLabel: "第 2 题（基期增长估算）",
                     moduleTag: "资料分析",
                     canvasRect: CodableRect(r2),
+                    passageRect: p2.map { CodableRect($0) },
+                    questionType: "现期计算",
                     wrongOption: "B",
                     correctOption: "B",
                     errorReason: "原卷虽选对 B 但耗时 96s 且擦除 2 次：记住 16.84×(1+11.2%) 拆 10%+1.2% 速算。",
@@ -421,6 +441,8 @@ public enum UITestDemoSeeder {
                     questionLabel: "第 3 题（利润贡献增量）",
                     moduleTag: "资料分析",
                     canvasRect: CodableRect(r3),
+                    passageRect: p3.map { CodableRect($0) },
+                    questionType: "增量求和",
                     wrongOption: "A",
                     correctOption: "C",
                     errorReason: "漏加第三项电子通信 2.1 个百分点，导致 1.6+1.2 错选。",
@@ -435,5 +457,73 @@ public enum UITestDemoSeeder {
                 _ = try? spacedReviewStore.upsertItem(item)
             }
         }
+    }
+
+    private static func seedV17TypeMasteryAndVoice(
+        loadedMock: LoadedPDFPaper,
+        memoryStore: LearningMemoryStore,
+        typeMasteryStore: TypeMasteryStore,
+        now: Date
+    ) {
+        if typeMasteryStore.records.isEmpty {
+            _ = try? typeMasteryStore.recordDiagnosis(
+                module: "资料分析",
+                questionType: "两期比重差",
+                insight: "先在题干标 24->25 箭头区分上升/下降，再用小于 |a-b| 排除干扰项。",
+                incrementError: true,
+                bankQid: "11226619",
+                now: now.addingTimeInterval(-7200)
+            )
+            _ = try? typeMasteryStore.recordRetestOutcome(
+                module: "资料分析",
+                questionType: "两期比重差",
+                totalCount: 2,
+                correctCount: 1,
+                slowOrErasedCount: 1,
+                bankQids: ["11226619"],
+                now: now.addingTimeInterval(-3600)
+            )
+            _ = try? typeMasteryStore.recordDiagnosis(
+                module: "资料分析",
+                questionType: "基期计算",
+                insight: "选项首两位不同直接截两位直除，3 秒锁定答案区间。",
+                incrementError: true,
+                bankQid: "11226618",
+                now: now.addingTimeInterval(-10_800)
+            )
+            _ = try? typeMasteryStore.recordRetestOutcome(
+                module: "资料分析",
+                questionType: "基期计算",
+                totalCount: 2,
+                correctCount: 2,
+                slowOrErasedCount: 0,
+                bankQids: ["11226620"],
+                now: now.addingTimeInterval(-1800)
+            )
+            _ = try? typeMasteryStore.recordDiagnosis(
+                module: "数量关系",
+                questionType: "工程问题",
+                insight: "给出多队单独完工天数时，设工作总量为最小公倍数避开分数通分。",
+                incrementError: true,
+                now: now.addingTimeInterval(-600)
+            )
+        }
+
+        if typeMasteryStore.voiceDiscussions.isEmpty {
+            _ = try? typeMasteryStore.recordVoiceDiscussion(
+                paperHash: loadedMock.paperHash,
+                paperTitle: loadedMock.paperTitle,
+                questionId: "q001",
+                questionLabel: "第 1 题 · 资料分析",
+                module: "资料分析",
+                questionType: "两期比重差",
+                transcript: "我先把 16.4% 减 15.7% 算出 0.7 个百分点，但没标 2024 比 2025 的反向基准差点选反。",
+                aiDiagnosis: "【核心题型】资料分析 · 两期比重差\n【母题特征与通用解法】先看基准升降再算 |a-b|。\n【思路与笔迹共性误区】未在题干标注年份箭头导致方向判断失误。",
+                incrementError: false,
+                now: now
+            )
+        }
+
+        memoryStore.updateTypeMasteryMarkdownSection(typeMasteryStore.buildMemoryMarkdownSection())
     }
 }
