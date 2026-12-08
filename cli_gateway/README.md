@@ -1,10 +1,11 @@
-# ExamPad 跨平台 CLI 订阅直调网关 (`cli_gateway`)
+# ExamPad Hub：跨平台 CLI 订阅网关 + MCP 数据中心 (`cli_gateway`)
 
-由于 iPadOS 沙盒禁止任何 App 在 iPad 本机拉起终端子进程，ExamPad `v1.3` 通过本网关把局域网 / Tailscale 组网内的 iPad 请求安全转发给你已登录的官方 CLI（`codex`、`gemini`、`claude`），直接消耗账号现有订阅额度，无需另外购买按量 API Key。
+由于 iPadOS 沙盒禁止任何 App 在 iPad 本机拉起终端子进程，ExamPad 通过 `cli_gateway` 将局域网 / Tailscale 组网内的 iPad 请求安全转发给你已登录的官方 CLI（`codex`、`gemini`、`claude`），同时作为 **`ExamPad Hub` 个人助手数据互联中心**，持久化 iPad 同步来的脱敏学习快照并对外提供 **REST / OpenAPI 3.1** 与 **双模式 MCP（Streamable HTTP `/mcp` + 本地 `stdio`）**。
 
-- **零第三方依赖**：纯 Python 3 标准库（`http.server.ThreadingHTTPServer`、`subprocess.run(..., shell=False)`、`secrets`、`hmac`、`tempfile`）。
+- **零第三方依赖**：纯 Python 3 标准库（`http.server.ThreadingHTTPServer`、`subprocess.run(..., shell=False)`、`secrets`、`hmac`、`tempfile`、`os.replace`）。
 - **跨平台通用**：支持 **Windows**（兼容 `.ps1` / `.cmd` / `.exe`）、**Linux**（常驻云主机 / 树莓派）与 **macOS**。
-- **安全基线**：强制 `Authorization: Bearer <token>` 常量时间校验（未指定口令时每次随机生成高强度口令，绝不写死默认密码）、严格禁用 `shell=True`、临时图片写入系统隔离目录并 `finally` 即时清理。
+- **安全基线**：强制 `Authorization: Bearer <token>` 常量时间校验（未指定口令时随机生成高强度口令）、同步快照与错误响应自动脱敏（严禁落盘/回传 API Key 或 Bearer Token）、临时图片即时清理。
+- **个人助手多协议适配**：即开即用对接 OpenBot、Grok Bot、OpenClaw、Muse / 小豆 / GPT Actions 与 iPadOS Siri / 快捷指令，详见 [INTEGRATIONS.md](./INTEGRATIONS.md)。
 
 ---
 
@@ -93,16 +94,31 @@ iPad 安装官方 **Tailscale App** 并开启 VPN，在 **ExamPad → 接口设�
 
 ---
 
-## 三、接口契约与环境变量
+## 三、接口契约、MCP 工具与环境变量
 
 | 端点 | 方法 | 鉴权 | 说明 |
 | --- | --- | --- | --- |
-| `/health` | `GET` | `Authorization: Bearer <token>` | 探测可用 CLI，返回 `status`、`available_backends`、`default_backend`、`auth_required`、`platform` |
-| `/v1/chat/completions` | `POST` | `Authorization: Bearer <token>` | 接收 OpenAI 多轮 + `image_url`（`data:image/*;base64,...`，单图 <=15MB，最多 8 张）与 `cli_backend`（`codex`/`gemini`/`claude`/`auto`），返回标准 `chat.completion` JSON |
+| `/health` | `GET` | Bearer Token | 探测可用 CLI 与网关状态 |
+| `/v1/chat/completions` | `POST` | Bearer Token | OpenAI 多轮 + 多模态直调转发给 `codex`/`gemini`/`claude` |
+| `/api/v1/sync` | `POST` | Bearer Token | 接收 iPad `StudySyncSnapshot` 并原子持久化至 `hub_data/snapshot.json`（上限 10MB，自动脱敏） |
+| `/api/v1/today` | `GET` | Bearer Token | 今日打卡状态、待完成任务与 `exampad://` 跳转链接 |
+| `/api/v1/dashboard?days=28` | `GET` | Bearer Token | 连击天数、热力日历、模块分布与趋势曲线 |
+| `/api/v1/memory?module=...` | `GET` | Bearer Token | 跨 AI 长期记忆 `learnerMemoryMarkdown` 与按模块过滤错因台账 |
+| `/api/v1/sessions` 与 `/api/v1/sessions/<id>` | `GET` | Bearer Token | 最近练习场次列表、单场明细及关联单题讨论 |
+| `/api/v1/launch-link` | `GET` | Bearer Token | 构造规范 `exampad://continue\|today\|open\|dashboard\|models` 链接 |
+| `/openapi.json` | `GET` | 公开可读（零密钥） | 标准 OpenAPI 3.1.0 Schema（自动填充当前请求 `Host`） |
+| `/mcp` | `POST` | Bearer Token | Streamable HTTP MCP 端点（JSON-RPC 2.0：`initialize`、`ping`、`tools/list`、`tools/call`、`resources/list`、`resources/read`） |
+
+本地 `stdio` MCP 入口（与 `/mcp` 复用同一套工具/资源实现）：
+
+```bash
+python -B cli_gateway/mcp_stdio.py --data-dir cli_gateway/hub_data
+```
 
 可用环境变量：
 - `EXAMPAD_GATEWAY_PORT`：默认端口（`8788`）
 - `EXAMPAD_GATEWAY_TOKEN`：固定 Bearer 访问口令
+- `EXAMPAD_HUB_DATA_DIR`：学习快照持久化目录（默认 `cli_gateway/hub_data`）
 - `EXAMPAD_CODEX_BIN` / `EXAMPAD_GEMINI_BIN` / `EXAMPAD_CLAUDE_BIN`：覆盖对应 CLI 路径
 
 ---
