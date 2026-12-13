@@ -109,7 +109,7 @@ public struct AIHubHomeView: View {
                         Text("跨助手数据互联（MCP / OpenAPI / 深度链接）")
                             .font(.system(size: 13.5, weight: .semibold))
                             .foregroundColor(palette.textPrimary)
-                        Text("同步状态：\(hubSync.lastSyncStatus)")
+                        Text("同步状态：\(hubSync.isSyncing ? "正在同步到 ExamPad Hub..." : hubSync.lastSyncStatus)")
                             .font(.system(size: 11))
                             .monospacedDigit()
                             .foregroundColor(palette.textSecondary)
@@ -128,7 +128,7 @@ public struct AIHubHomeView: View {
                     Button {
                         triggerManualSync()
                     } label: {
-                        Text(hubSync.isSyncing ? "同步中..." : "立即同步数据")
+                        Text(hubSync.isSyncing ? "同步中..." : "立即同步")
                             .font(.system(size: 11.5, weight: .semibold))
                             .foregroundColor(palette.activeFg)
                             .padding(.horizontal, 10)
@@ -145,7 +145,7 @@ public struct AIHubHomeView: View {
                     Text("跨助手数据互联（MCP / OpenAPI / 深度链接）")
                         .font(.system(size: 13.5, weight: .semibold))
                         .foregroundColor(palette.textPrimary)
-                    Text("同步状态：\(hubSync.lastSyncStatus)")
+                    Text("同步状态：\(hubSync.isSyncing ? "正在同步到 ExamPad Hub..." : hubSync.lastSyncStatus)")
                         .font(.system(size: 11))
                         .foregroundColor(palette.textSecondary)
                     HStack {
@@ -158,7 +158,7 @@ public struct AIHubHomeView: View {
                         Button {
                             triggerManualSync()
                         } label: {
-                            Text(hubSync.isSyncing ? "同步中..." : "立即同步数据")
+                            Text(hubSync.isSyncing ? "同步中..." : "立即同步")
                                 .font(.system(size: 11.5, weight: .semibold))
                                 .foregroundColor(palette.activeFg)
                                 .padding(.horizontal, 10)
@@ -321,51 +321,30 @@ public struct AIHubHomeView: View {
                     .font(.system(size: 11))
                     .foregroundColor(palette.textSecondary)
             } else {
-                Text("本地真题库：经 ExamPad Hub 对接 D:\\xingcezhenti（点击右上角「探测」查看可用题量；离线可用内置同题型演练题闭环）")
+                Text("本地真题库：经 ExamPad Hub 对接 D:\\xingcezhenti（点击右上角「探测」查看可用题量；离线可启用内置同题型演练题闭环）")
                     .font(.system(size: 11))
                     .foregroundColor(palette.textSecondary)
             }
 
             if !typeMasteryStore.records.isEmpty {
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 250, maximum: 420), spacing: 8)], spacing: 8) {
-                    ForEach(typeMasteryStore.records.prefix(6)) { rec in
-                        let pillTint: Color = {
-                            switch rec.status {
-                            case .unmastered: return AppTheme.destructive
-                            case .retesting: return Color(hex: "#D97706")
-                            case .mastered: return AppTheme.success
-                            }
-                        }()
-                        VStack(alignment: .leading, spacing: 4) {
-                            HStack(spacing: 6) {
-                                Text(rec.status.label)
-                                    .font(.system(size: 10, weight: .bold))
-                                    .foregroundColor(.white)
-                                    .padding(.horizontal, 6)
-                                    .padding(.vertical, 2)
-                                    .background(pillTint)
-                                    .cornerRadius(4)
-                                Text("\(rec.module) · \(rec.questionType)")
-                                    .font(.system(size: 12, weight: .semibold))
-                                    .foregroundColor(palette.textPrimary)
-                                    .lineLimit(1)
-                                Spacer()
-                                Text("复测\(rec.retestRound)轮")
-                                    .font(.system(size: 10.5))
-                                    .monospacedDigit()
-                                    .foregroundColor(palette.textSecondary)
-                            }
-                            Text(rec.keyInsights.isEmpty ? "待继续通过语音复盘沉淀规律" : rec.keyInsights)
-                                .font(.system(size: 11))
-                                .foregroundColor(palette.textSecondary)
-                                .lineLimit(2)
+                ViewThatFits(in: .horizontal) {
+                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(minimum: 180), spacing: 8), count: 3), spacing: 8) {
+                        ForEach(typeMasteryStore.records.prefix(6)) { rec in
+                            typeMasteryCardTile(rec)
                         }
-                        .padding(8)
-                        .background(palette.muted)
-                        .cornerRadius(AppTheme.innerRadius)
-                        .overlay(RoundedRectangle(cornerRadius: AppTheme.innerRadius).stroke(palette.border, lineWidth: 0.8))
+                    }
+                    .frame(minWidth: 680)
+
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 220), spacing: 8)], spacing: 8) {
+                        ForEach(typeMasteryStore.records.prefix(6)) { rec in
+                            typeMasteryCardTile(rec)
+                        }
                     }
                 }
+            }
+
+            if !typeMasteryStore.voiceDiscussions.isEmpty {
+                recentVoiceDiscussionsSection
             }
         }
         .padding(11)
@@ -374,6 +353,115 @@ public struct AIHubHomeView: View {
         .overlay(RoundedRectangle(cornerRadius: AppTheme.outerRadius).stroke(palette.border, lineWidth: 1))
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("type_mastery_hub_card")
+    }
+
+    private func typeMasteryCardTile(_ rec: TypeMasteryRecord) -> some View {
+        let pillTint: Color = {
+            switch rec.status {
+            case .unmastered: return AppTheme.destructive
+            case .retesting: return Color(hex: "#D97706")
+            case .mastered: return AppTheme.success
+            }
+        }()
+        return VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 6) {
+                Text(rec.status.label)
+                    .font(.system(size: 10, weight: .bold))
+                    .foregroundColor(.white)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2)
+                    .background(pillTint)
+                    .cornerRadius(4)
+                    .fixedSize(horizontal: true, vertical: false)
+                Text("\(rec.module) · \(rec.questionType)")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundColor(palette.textPrimary)
+                    .lineLimit(1)
+                Spacer(minLength: 4)
+                Text("复测\(rec.retestRound)轮")
+                    .font(.system(size: 10.5))
+                    .monospacedDigit()
+                    .foregroundColor(palette.textSecondary)
+                    .fixedSize(horizontal: true, vertical: false)
+            }
+            Text(rec.keyInsights.isEmpty ? "待继续通过语音复盘沉淀规律" : rec.keyInsights)
+                .font(.system(size: 11))
+                .foregroundColor(palette.textSecondary)
+                .lineLimit(3)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .padding(8)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .background(palette.muted)
+        .cornerRadius(AppTheme.innerRadius)
+        .overlay(RoundedRectangle(cornerRadius: AppTheme.innerRadius).stroke(palette.border, lineWidth: 0.8))
+    }
+
+    private var recentVoiceDiscussionsSection: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 6) {
+                Image(systemName: "waveform.circle.fill")
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .foregroundColor(palette.activeBg)
+                Text("最近试卷原位语音讨论记忆（\(typeMasteryStore.voiceDiscussions.count) 条 · 已入跨 AI 记忆）")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundColor(palette.textPrimary)
+                Spacer()
+            }
+
+            ForEach(typeMasteryStore.voiceDiscussions.prefix(2)) { entry in
+                let parsed = TypeMasteryStore.parseStructuredDiagnosis(
+                    entry.aiDiagnosis,
+                    fallbackModule: entry.module,
+                    questionLabel: entry.questionLabel
+                )
+                VStack(alignment: .leading, spacing: 3) {
+                    HStack(spacing: 6) {
+                        Text("\(entry.module) · \(entry.questionType)")
+                            .font(.system(size: 10.5, weight: .bold))
+                            .foregroundColor(palette.activeFg)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background(palette.activeBg)
+                            .cornerRadius(4)
+                        Text("\(entry.paperTitle) · \(entry.questionLabel)")
+                            .font(.system(size: 11.5, weight: .semibold))
+                            .foregroundColor(palette.textPrimary)
+                            .lineLimit(1)
+                        Spacer()
+                        Text(Self.formatVoiceTime(entry.createdAt))
+                            .font(.system(size: 10.5))
+                            .monospacedDigit()
+                            .foregroundColor(palette.textSecondary)
+                    }
+                    if !entry.transcript.isEmpty {
+                        Text("口述思路：「\(entry.transcript)」")
+                            .font(.system(size: 11))
+                            .foregroundColor(palette.textPrimary)
+                            .lineLimit(1)
+                    }
+                    Text("核心复盘要点：\(parsed.misconception)")
+                        .font(.system(size: 11))
+                        .foregroundColor(palette.textSecondary)
+                        .lineLimit(1)
+                }
+                .padding(8)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(palette.muted)
+                .cornerRadius(AppTheme.innerRadius)
+                .overlay(RoundedRectangle(cornerRadius: AppTheme.innerRadius).stroke(palette.border, lineWidth: 0.8))
+            }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("voice_discussions_memory_section")
+    }
+
+    private static func formatVoiceTime(_ ms: Int64) -> String {
+        let d = Date(timeIntervalSince1970: Double(ms) / 1000.0)
+        let f = DateFormatter()
+        f.dateFormat = "MM-dd HH:mm"
+        return f.string(from: d)
     }
 
     private func refreshQuestionBankStats() {
