@@ -222,7 +222,7 @@ public final class TypeMasteryStore: ObservableObject {
     ) throws -> TypeMasteryRecord {
         let nowMs = Int64((now.timeIntervalSince1970 * 1000.0).rounded())
         let id = makeRecordId(module: module, questionType: questionType)
-        let cleanInsight = insight.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanInsight = Self.normalizeInsightSnippet(insight)
 
         if let idx = records.firstIndex(where: { $0.id == id }) {
             var existing = records[idx]
@@ -233,10 +233,13 @@ public final class TypeMasteryStore: ObservableObject {
                 }
             }
             if !cleanInsight.isEmpty {
-                if existing.keyInsights.isEmpty {
+                let cleanOld = Self.normalizeInsightSnippet(existing.keyInsights)
+                if cleanOld.isEmpty {
                     existing.keyInsights = cleanInsight
-                } else if !existing.keyInsights.contains(cleanInsight) {
-                    existing.keyInsights = String("\(cleanInsight)；\(existing.keyInsights)".prefix(320))
+                } else if !cleanOld.contains(cleanInsight) {
+                    existing.keyInsights = String("\(cleanInsight)；\(cleanOld)".prefix(320))
+                } else {
+                    existing.keyInsights = cleanOld
                 }
             }
             if let qid = bankQid?.trimmingCharacters(in: .whitespacesAndNewlines), !qid.isEmpty,
@@ -360,8 +363,9 @@ public final class TypeMasteryStore: ObservableObject {
         for qid in bankQids where !qid.isEmpty && !target.usedBankQids.contains(qid) {
             target.usedBankQids.append(qid)
         }
-        if let add = additionalInsight?.trimmingCharacters(in: .whitespacesAndNewlines), !add.isEmpty {
-            target.keyInsights = target.keyInsights.isEmpty ? add : String("\(add)；\(target.keyInsights)".prefix(320))
+        if let add = additionalInsight.map({ Self.normalizeInsightSnippet($0) }), !add.isEmpty {
+            let cleanOld = Self.normalizeInsightSnippet(target.keyInsights)
+            target.keyInsights = cleanOld.isEmpty ? add : String("\(add)；\(cleanOld)".prefix(320))
         }
         target.status = passedCleanly ? .mastered : .retesting
         target.updatedAt = nowMs
@@ -484,18 +488,29 @@ public final class TypeMasteryStore: ObservableObject {
             resolvedType = inferTypeFromText(clean + " " + questionLabel)
         }
 
-        let feature = extractSection(["【母题特征与通用解法】", "【母题特征】", "2. **最短正确解题路径**"])
-        let misconception = extractSection(["【思路与笔迹共性误区】", "【思路与笔迹】", "1. **思路与实际笔迹偏差对照**"])
-        let retestHint = extractSection(["【同题型复测建议】", "3. **一句话避坑规则**"])
+        let feature = Self.stripInlineBackticks(extractSection(["【母题特征与通用解法】", "【母题特征】", "2. **最短正确解题路径**"]))
+        let misconception = Self.stripInlineBackticks(extractSection(["【思路与笔迹共性误区】", "【思路与笔迹】", "1. **思路与实际笔迹偏差对照**"]))
+        let retestHint = Self.stripInlineBackticks(extractSection(["【同题型复测建议】", "3. **一句话避坑规则**"]))
+        let coreTag = Self.stripInlineBackticks(coreLineRaw.isEmpty ? "\(resolvedModule) · \(resolvedType)" : (coreLineRaw.components(separatedBy: .newlines).first ?? resolvedType))
 
         return ParsedTypeDiagnosis(
             module: resolvedModule,
             questionType: resolvedType,
-            coreTagLine: coreLineRaw.isEmpty ? "\(resolvedModule) · \(resolvedType)" : (coreLineRaw.components(separatedBy: .newlines).first ?? resolvedType),
+            coreTagLine: coreTag,
             patternFeature: feature.isEmpty ? "先定位时间口径与基准，再用百化分或截位估算快速对比选项。" : feature,
-            misconception: misconception.isEmpty ? (clean.isEmpty ? "需重点核查审题基准方向与估算边界。" : String(clean.prefix(160))) : misconception,
+            misconception: misconception.isEmpty ? (clean.isEmpty ? "需重点核查审题基准方向与估算边界。" : String(Self.stripInlineBackticks(clean).prefix(160))) : misconception,
             retestHint: retestHint.isEmpty ? "建议抽取 2–3 道同题型真题在画布独立复测确认。" : retestHint
         )
+    }
+
+    public nonisolated static func normalizeInsightSnippet(_ raw: String) -> String {
+        let stripped = stripInlineBackticks(raw)
+        let trimSet = CharacterSet(charactersIn: " \t\n\r。；;，,")
+        return stripped.trimmingCharacters(in: trimSet)
+    }
+
+    public nonisolated static func stripInlineBackticks(_ raw: String) -> String {
+        raw.replacingOccurrences(of: "`", with: "").trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     private nonisolated static func inferTypeFromText(_ raw: String) -> String {

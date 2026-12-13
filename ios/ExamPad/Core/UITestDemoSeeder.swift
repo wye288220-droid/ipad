@@ -223,15 +223,13 @@ public enum UITestDemoSeeder {
             simOffsetMs += 48_000
             _ = tempStore.selectAnswer(.A)
             _ = tempStore.switchToQuestion("q004", isRollback: false)
-            simOffsetMs += 15_000
+            simOffsetMs += 20_000
             _ = tempStore.switchToQuestion("q005", isRollback: false)
-            simOffsetMs += 26_000
+            simOffsetMs += 32_000
             _ = tempStore.selectAnswer(.C)
-            _ = tempStore.switchToQuestion("q001", isRollback: true)
+            _ = tempStore.switchToQuestion("q001", isRollback: false)
 
-            _ = tempStore.flush(force: true)
-            let snap = tempStore.makeSnapshot()
-            try? library.saveSessionSnapshot(snap)
+            try? library.saveSessionSnapshot(tempStore.makeSnapshot())
         }
     }
 
@@ -241,7 +239,7 @@ public enum UITestDemoSeeder {
         now: Date
     ) {
         if memoryStore.ledger.isEmpty {
-            try? memoryStore.saveUserCustomNotes("1. 资料分析比重差先看方向再算数值，首位接近再精算。\n2. 数量关系优先设最小公倍数，少列高次方程。\n3. 判断推理注意因果倒置与偷换概念。")
+            try? memoryStore.saveUserCustomNotes("1. 资料分析比重差先看方向再算数值，首位接近才精算。\n2. 数量关系优先设最小公倍数，少列高次方程。\n3. 判断推理注意因果倒置与偷换概念。")
 
             let cal = StudyDashboardMetrics.defaultCalendar
             let todayStart = cal.startOfDay(for: now)
@@ -469,7 +467,7 @@ public enum UITestDemoSeeder {
             _ = try? typeMasteryStore.recordDiagnosis(
                 module: "资料分析",
                 questionType: "两期比重差",
-                insight: "先在题干标 24->25 箭头区分上升/下降，再用小于 |a-b| 排除干扰项。",
+                insight: "先在题干标 24→25 箭头区分上升/下降，再用小于 |a-b| 排除干扰项。",
                 incrementError: true,
                 bankQid: "11226619",
                 now: now.addingTimeInterval(-7200)

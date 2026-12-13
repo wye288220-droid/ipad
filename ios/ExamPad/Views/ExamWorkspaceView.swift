@@ -116,6 +116,10 @@ public struct ExamWorkspaceView: View {
         themeSettings.palette
     }
 
+    private var isAnySheetPresented: Bool {
+        showGradingSheet || showAIReviewSheet || showLibrarySheet || showAnswerCardSheet
+    }
+
     public var body: some View {
         let scale = uiScalePreset.factor
         VStack(spacing: 0) {
@@ -662,7 +666,7 @@ public struct ExamWorkspaceView: View {
                 .transition(.opacity)
             }
 
-            if activeChatThreadId == nil {
+            if activeChatThreadId == nil && !isAnySheetPresented {
                 InlineCanvasVoiceOverlay(
                     speechRecognizer: inlineVoiceRecognizer,
                     palette: palette,
@@ -813,6 +817,8 @@ public struct ExamWorkspaceView: View {
             }
             Spacer(minLength: 4)
         }
+        .opacity(isAnySheetPresented ? 0.0 : 1.0)
+        .allowsHitTesting(!isAnySheetPresented)
         .frame(height: AppTheme.bottomBarHeight(scale: scale))
         .padding(.bottom, 2)
         .background(palette.surface.ignoresSafeArea(edges: .bottom))

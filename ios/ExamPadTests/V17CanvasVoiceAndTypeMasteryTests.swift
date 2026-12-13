@@ -166,11 +166,12 @@ final class V17CanvasVoiceAndTypeMasteryTests: XCTestCase {
         【思路与笔迹共性误区】未标 24->25 箭头导致上升下降弄反。
         【同题型复测建议】抽 2 题对比选项量级。
         """
-        let parsed = TypeMasteryStore.parseStructuredDiagnosis(diag, fallbackModule: "资料分析", questionLabel: "第 1 题")
+        let parsed = TypeMasteryStore.parseStructuredDiagnosis(diag + " `2024 vs 2025`", fallbackModule: "资料分析", questionLabel: "第 1 题")
         XCTAssertEqual(parsed.module, "资料分析")
         XCTAssertEqual(parsed.questionType, "两期比重差")
+        XCTAssertFalse(parsed.retestHint.contains("`"))
 
-        // 1. 原位语音复盘诊断入库 -> unmastered
+        // 1. 原位语音复盘诊断入库 -> unmastered（验证去重拼接不出现 `。；` 双标点）
         _ = try typeStore.recordVoiceDiscussion(
             paperHash: "h1",
             paperTitle: "样卷.pdf",
@@ -181,6 +182,13 @@ final class V17CanvasVoiceAndTypeMasteryTests: XCTestCase {
             transcript: "算完差值看反年份",
             aiDiagnosis: diag
         )
+        _ = try typeStore.recordDiagnosis(
+            module: parsed.module,
+            questionType: parsed.questionType,
+            insight: "第二轮提示。",
+            incrementError: false
+        )
+        XCTAssertFalse(typeStore.records.first?.keyInsights.contains("。；") ?? true)
         XCTAssertEqual(typeStore.records.first?.status, .unmastered)
         XCTAssertEqual(typeStore.voiceDiscussions.count, 1)
 

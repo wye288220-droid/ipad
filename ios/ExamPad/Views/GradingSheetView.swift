@@ -435,7 +435,7 @@ public struct GradingSheetView: View {
             }
         }()
 
-        return HStack(spacing: 12) {
+        return HStack(spacing: 10) {
             Text(item.status.label)
                 .font(.system(size: 11, weight: .semibold))
                 .foregroundColor(.white)
@@ -443,66 +443,76 @@ public struct GradingSheetView: View {
                 .padding(.vertical, 4)
                 .background(badgeColor)
                 .cornerRadius(5)
+                .fixedSize(horizontal: true, vertical: false)
 
             VStack(alignment: .leading, spacing: 3) {
-                HStack(spacing: 6) {
-                    Text("\(item.questionLabel) · \(item.moduleTag)")
-                        .font(.system(size: 13.5, weight: .semibold))
-                        .foregroundColor(palette.textPrimary)
-                    Text("你的选择：\(item.userOption?.rawValue ?? "未答")  vs  正确答案：\(item.correctOption.rawValue)")
-                        .font(.system(size: 12, weight: .medium))
-                        .foregroundColor(item.status == .wrong ? AppTheme.destructive : palette.textSecondary)
-                }
+                Text("\(item.questionLabel) · \(item.moduleTag)")
+                    .font(.system(size: 13.5, weight: .semibold))
+                    .foregroundColor(palette.textPrimary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.85)
+
+                Text("你的选择：\(item.userOption?.rawValue ?? "未答")  vs  正确答案：\(item.correctOption.rawValue)")
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundColor(item.status == .wrong ? AppTheme.destructive : palette.textSecondary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.85)
+
                 Text("用时 \(item.durationSec)s · 擦除 \(item.eraseCount) 次 · 长停笔 \(item.longPauseCount) 次")
                     .font(.system(size: 11.5))
                     .monospacedDigit()
                     .foregroundColor(palette.textSecondary)
+                    .lineLimit(1)
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
 
-            Spacer()
+            HStack(spacing: 8) {
+                if let onLaunchTypeRetest {
+                    Button {
+                        let qType = practiceMetadata.questionTypesByQid[item.questionId]
+                            ?? TypeMasteryStore.parseStructuredDiagnosis("", fallbackModule: item.moduleTag, questionLabel: item.questionLabel).questionType
+                        dismiss()
+                        onLaunchTypeRetest(item.moduleTag, qType)
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: "arrow.triangle.2.circlepath")
+                            Text("同题型复测")
+                                .fontWeight(.semibold)
+                        }
+                        .font(.system(size: 11.5))
+                        .foregroundColor(palette.textPrimary)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 6)
+                        .background(palette.muted)
+                        .cornerRadius(AppTheme.innerRadius)
+                        .overlay(RoundedRectangle(cornerRadius: AppTheme.innerRadius).stroke(palette.border, lineWidth: 1))
+                        .fixedSize(horizontal: true, vertical: false)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("retest_from_grade_\(item.questionId)")
+                }
 
-            if let onLaunchTypeRetest {
                 Button {
-                    let qType = practiceMetadata.questionTypesByQid[item.questionId]
-                        ?? TypeMasteryStore.parseStructuredDiagnosis("", fallbackModule: item.moduleTag, questionLabel: item.questionLabel).questionType
                     dismiss()
-                    onLaunchTypeRetest(item.moduleTag, qType)
+                    onStartVoiceReview(item)
                 } label: {
                     HStack(spacing: 4) {
-                        Image(systemName: "arrow.triangle.2.circlepath")
-                        Text("同题型复测")
+                        Image(systemName: "mic.fill")
+                        Text("去语音复盘")
                             .fontWeight(.semibold)
                     }
-                    .font(.system(size: 11.5))
-                    .foregroundColor(palette.textPrimary)
+                    .font(.system(size: 12))
+                    .foregroundColor(palette.activeFg)
                     .padding(.horizontal, 10)
-                    .padding(.vertical, 7)
-                    .background(palette.muted)
+                    .padding(.vertical, 6)
+                    .background(palette.activeBg)
                     .cornerRadius(AppTheme.innerRadius)
-                    .overlay(RoundedRectangle(cornerRadius: AppTheme.innerRadius).stroke(palette.border, lineWidth: 1))
+                    .fixedSize(horizontal: true, vertical: false)
                 }
                 .buttonStyle(.plain)
-                .accessibilityIdentifier("retest_from_grade_\(item.questionId)")
+                .accessibilityIdentifier("voice_review_\(item.questionId)")
             }
-
-            Button {
-                dismiss()
-                onStartVoiceReview(item)
-            } label: {
-                HStack(spacing: 5) {
-                    Image(systemName: "mic.fill")
-                    Text("去语音复盘")
-                        .fontWeight(.semibold)
-                }
-                .font(.system(size: 12))
-                .foregroundColor(palette.activeFg)
-                .padding(.horizontal, 12)
-                .padding(.vertical, 7)
-                .background(palette.activeBg)
-                .cornerRadius(AppTheme.innerRadius)
-            }
-            .buttonStyle(.plain)
-            .accessibilityIdentifier("voice_review_\(item.questionId)")
+            .fixedSize(horizontal: true, vertical: false)
         }
         .padding(11)
         .background(palette.surface)

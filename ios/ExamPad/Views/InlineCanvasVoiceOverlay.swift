@@ -96,7 +96,7 @@ public struct InlineCanvasVoiceOverlay: View {
                     .frame(width: 8, height: 8)
                 Image(systemName: isRecording ? "waveform" : "mic.fill")
                     .font(.system(size: 13.5, weight: .semibold))
-                Text(isRecording ? "录音中…" : "🎙 语音复盘")
+                Text(isRecording ? "录音中…" : "语音复盘")
                     .font(.system(size: 13, weight: .semibold))
             }
             .foregroundColor(isRecording ? .white : palette.activeFg)
@@ -269,14 +269,20 @@ public struct InlineCanvasVoiceOverlay: View {
 
             if !c.isCollapsed {
                 if !c.userTranscript.isEmpty {
-                    Text("🎙 「\(c.userTranscript)」")
-                        .font(.system(size: 11.5, weight: .medium))
-                        .foregroundColor(palette.textSecondary)
-                        .padding(7)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(palette.muted)
-                        .cornerRadius(6)
-                        .lineLimit(2)
+                    HStack(alignment: .top, spacing: 5) {
+                        Image(systemName: "mic.fill")
+                            .font(.system(size: 10.5, weight: .semibold))
+                            .foregroundColor(palette.activeBg)
+                            .padding(.top, 2)
+                        Text("「\(c.userTranscript)」")
+                            .font(.system(size: 11.5, weight: .medium))
+                            .foregroundColor(palette.textSecondary)
+                            .lineLimit(2)
+                    }
+                    .padding(7)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(palette.muted)
+                    .cornerRadius(6)
                 }
 
                 VStack(alignment: .leading, spacing: 3) {

@@ -71,6 +71,8 @@ final class ScreenCaptureTests: XCTestCase {
         let masteryHubCard = app.otherElements["type_mastery_hub_card"].firstMatch
         let probeBtn = app.buttons["探测本地 xingcezhenti 真题库"].firstMatch
         XCTAssertTrue(masteryHubCard.waitForExistence(timeout: 10) || probeBtn.waitForExistence(timeout: 10), "主界面 3「题型攻克进度与真题库状态」卡片未出现")
+        let voiceMemorySec = app.otherElements["voice_discussions_memory_section"].firstMatch
+        XCTAssertTrue(voiceMemorySec.waitForExistence(timeout: 5), "主界面 3 语音讨论记忆条目未在首屏前置展示")
         Thread.sleep(forTimeInterval: 1.0)
         try captureAndSave(name: "04_v17_memory_type_mastery_hub.jpg")
     }

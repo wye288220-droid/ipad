@@ -249,7 +249,7 @@ public final class HubSyncService: ObservableObject {
         snapshot: StudySyncSnapshot,
         gatewayURL: String,
         bearerToken: String,
-        timeoutSec: TimeInterval = 20
+        timeoutSec: TimeInterval = 3.5
     ) throws -> URLRequest {
         let url = try Self.buildSyncURL(from: gatewayURL)
         let encoder = JSONEncoder()
@@ -334,6 +334,7 @@ public final class HubSyncService: ObservableObject {
         typeMasteryStore: TypeMasteryStore? = nil
     ) {
         guard HubSyncSettings.isAutoSyncEnabled(defaults: defaults) else { return }
+        if ProcessInfo.processInfo.arguments.contains("-UITestV17SeedDemo") { return }
         let cfg = AIReviewConfig.loadSaved()
         guard !cfg.gatewayURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
         let resolvedTypeStore = typeMasteryStore ?? TypeMasteryStore.shared

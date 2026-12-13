@@ -8,7 +8,7 @@ extension ExamWorkspaceView {
         inlineVoiceError = nil
         isInlineVoiceComposerOpen = true
         if ProcessInfo.processInfo.arguments.contains("-UITestV17SeedDemo") && inlineVoiceDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            inlineVoiceDraft = "我刚才先找了高技术制造业占比 16.4% 与上年 15.7%，做差时没标 24->25 箭头方向，差点把上升选成下降。"
+            inlineVoiceDraft = "我刚才先找了高技术制造业占比 16.4% 与上年 15.7%，做差时没标 24→25 箭头方向，差点把上升选成下降。"
         }
         inlineVoiceRecognizer.startListening(existingText: inlineVoiceDraft) { liveText in
             inlineVoiceDraft = liveText
@@ -130,7 +130,7 @@ extension ExamWorkspaceView {
                     replyText = """
                     【核心题型】\(moduleTag) · \(qTypeHint ?? "两期比重差")
                     【母题特征与通用解法】识别关键词「比重与上年相比变化多少个百分点」：先比部分增速 a 与整体增速 b 判断升降，再用「小于 |a-b|」秒杀选项。
-                    【思路与笔迹共性误区】你在草稿算出 0.7 个百分点思路正确，但末笔勾选前未先在题干标出 `2024 vs 2025` 逆基准，容易把上升/下降方向选反。
+                    【思路与笔迹共性误区】你在草稿算出 0.7 个百分点思路正确，但末笔勾选前未先在题干标出「2024 vs 2025」逆基准，容易把上升/下降方向选反。
                     【同题型复测建议】先圈年份基准箭头再比选项；建议抽取同题型真题复测巩固。
                     """
                 } else {
@@ -296,7 +296,7 @@ extension ExamWorkspaceView {
         let pHash = store.paperHash ?? store.loadedPDF?.paperHash ?? "default_paper"
         let pTitle = store.paperTitle ?? store.loadedPDF?.paperTitle ?? "模拟行测样卷.pdf"
         let thrId = memoryStore.threadsForPaper(paperHash: pHash).first?.id ?? "thr_ui_v17"
-        let transcript = "我刚才先找了高技术制造业占比 16.4% 与上年 15.7%，做差时没标 24->25 箭头方向，差点把上升选成下降。"
+        let transcript = "我刚才先找了高技术制造业占比 16.4% 与上年 15.7%，做差时没标 24→25 箭头方向，差点把上升选成下降。"
         inlineVoiceDraft = transcript
         inlineVoiceCard = InlineVoiceCardModel(
             threadId: thrId,
@@ -307,7 +307,7 @@ extension ExamWorkspaceView {
             userTranscript: transcript,
             coreTagLine: "资料分析 · 两期比重差",
             patternFeature: "先比较部分增速 a 与整体增速 b 判断比重升降，再以「差值小于 |a - b|」快速排除干扰项。",
-            misconception: "从蓝→红笔迹可见先算出 0.7 个百分点完全正确，但未先标注 `2024 vs 2025` 基准方向，导致上升/下降容易看反。",
+            misconception: "从蓝→红笔迹可见先算出 0.7 个百分点完全正确，但未先标注「2024 vs 2025」基准方向，导致上升/下降容易看反。",
             retestHint: "审题先圈年份基准箭头再看选项",
             materialAttached: true
         )
