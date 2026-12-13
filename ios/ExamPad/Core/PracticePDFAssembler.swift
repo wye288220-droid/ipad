@@ -111,7 +111,7 @@ public enum PracticePDFAssembler {
         let dotColor = UIColor(hex: "#D4D4D8")
 
         let data = renderer.pdfData { ctx in
-            let marginX: CGFloat = 52.0
+            let marginX: CGFloat = 36.0
             let contentW = pageSize.width - (marginX * 2)
             var cursorY: CGFloat = 0
 
@@ -120,7 +120,7 @@ public enum PracticePDFAssembler {
                 if isFirst {
                     drawBannerHeader(
                         title: title,
-                        subtitle: "按遗忘曲线自动重拼 · 资料分析附完整材料与统计表，请用钢笔在空白演算区独立作答（默认不剧透旧错因）",
+                        subtitle: "遗忘曲线自动重拼 · 资料分析附完整材料与统计表，请于下方空白演算区独立作答",
                         badgeText: "共 \(workItems.count) 题 · 无缝主画布二刷",
                         marginX: marginX,
                         contentW: contentW,
@@ -128,9 +128,9 @@ public enum PracticePDFAssembler {
                         inkMuted: inkMuted,
                         borderLight: borderLight
                     )
-                    cursorY = 104.0
+                    cursorY = 52.0
                 } else {
-                    cursorY = 44.0
+                    cursorY = 28.0
                 }
             }
 
@@ -151,16 +151,17 @@ public enum PracticePDFAssembler {
             for (idx, item) in workItems.enumerated() {
                 let cached = paperCache[item.paperHash]
 
-                // 1) 若该题含资料分析材料且同篇材料尚未在本卷印刷，先完整渲染上方材料区
+                // 1) 若该题含资料分析材料且同篇材料尚未在本卷印刷，先紧凑完整渲染上方材料区
                 let passageImg: UIImage? = {
                     guard let pRect = item.passageRect, let pair = cached else { return nil }
-                    return PDFStripRenderer.renderRegion(
+                    guard let raw = PDFStripRenderer.renderRegion(
                         document: pair.doc,
                         slices: pair.slices,
                         canvasRect: pRect.cgRect,
                         scale: 2.0,
                         theme: .light
-                    )
+                    ) else { return nil }
+                    return trimAndCompactImage(raw, maxBlankRunPx: 14, keepBlankPx: 6)
                 }()
                 let cleanMatText = (item.materialText ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
                 let matImgs = (item.materialImagesBase64 ?? []).compactMap { BankQuestionItem.decodeDataURLImage($0) }
@@ -174,16 +175,18 @@ public enum PracticePDFAssembler {
                     return nil
                 }()
 
+                var renderedMaterialForThisItem = false
                 if let fp = matFingerprint, !printedMaterialFingerprints.contains(fp),
                    (passageImg != nil || !cleanMatText.isEmpty || !matImgs.isEmpty) {
                     printedMaterialFingerprints.insert(fp)
+                    renderedMaterialForThisItem = true
                     let matH = estimateMaterialBlockHeight(
                         passageImg: passageImg,
                         materialText: cleanMatText,
                         materialImages: matImgs,
                         contentW: contentW
                     )
-                    if cursorY + matH + 30 > pageSize.height - 40 {
+                    if cursorY + matH + 18 > pageSize.height - 28 {
                         beginFreshPage(isFirst: false)
                     }
                     cursorY = drawMaterialSection(
@@ -198,48 +201,49 @@ public enum PracticePDFAssembler {
                         badgeBg: badgeBg,
                         borderLight: borderLight
                     )
-                    cursorY += 14.0
+                    cursorY += 6.0
                 }
 
                 // 2) 渲染本题题干与选项 + 充足空白点阵演算区
                 let qImg: UIImage? = cached.flatMap { pair in
-                    PDFStripRenderer.renderRegion(
+                    guard let rawQ = PDFStripRenderer.renderRegion(
                         document: pair.doc,
                         slices: pair.slices,
                         canvasRect: item.canvasRect.cgRect,
                         scale: 2.0,
                         theme: .light
-                    )
+                    ) else { return nil }
+                    return trimAndCompactImage(rawQ, maxBlankRunPx: 14, keepBlankPx: 6)
                 }
                 let qBlockH: CGFloat = {
                     if let img = qImg, img.size.width > 0 {
                         let ratio = img.size.height / img.size.width
-                        return min(240.0, max(120.0, (contentW - 16.0) * ratio))
+                        return min(106.0, max(76.0, (contentW - 12.0) * ratio))
                     }
-                    return estimateTextHeight(item.stemText ?? "【\(item.questionLabel)】", width: contentW - 24, font: UIFont.systemFont(ofSize: 13.5)) + 96.0
+                    return estimateTextHeight(item.stemText ?? "【\(item.questionLabel)】", width: contentW - 24, font: UIFont.systemFont(ofSize: 13.0)) + 80.0
                 }()
-                let scratchH: CGFloat = 220.0
-                let totalNeeded = 28.0 + qBlockH + 8.0 + scratchH + 16.0
+                let scratchH: CGFloat = (idx == 0 && renderedMaterialForThisItem) ? 58.0 : 112.0
+                let totalNeeded = 20.0 + qBlockH + 4.0 + scratchH + 10.0
 
-                if cursorY + totalNeeded > pageSize.height - 32.0 {
+                if cursorY + totalNeeded > pageSize.height - 24.0 {
                     beginFreshPage(isFirst: false)
                 }
 
-                let headerBar = CGRect(x: marginX, y: cursorY, width: contentW, height: 24)
+                let headerBar = CGRect(x: marginX, y: cursorY, width: contentW, height: 18)
                 badgeBg.setFill()
                 UIBezierPath(roundedRect: headerBar, cornerRadius: 5).fill()
                 drawParagraph(
                     "第 \(idx + 1) 题  ·  \(item.questionLabel)  |  \(item.moduleTag)  |  \(item.stageBadgeText)  |  \(item.paperTitle)",
-                    in: headerBar.insetBy(dx: 10, dy: 4),
-                    font: UIFont.systemFont(ofSize: 11.5, weight: .semibold),
+                    in: headerBar.insetBy(dx: 10, dy: 2.5),
+                    font: UIFont.systemFont(ofSize: 10.5, weight: .semibold),
                     color: inkDark
                 )
-                cursorY += 28.0
+                cursorY += 20.0
 
                 let qRect = CGRect(x: marginX, y: cursorY, width: contentW, height: qBlockH)
                 drawCardFrame(qRect, border: borderLight)
                 if let img = qImg {
-                    drawAspectFitImage(img, in: qRect.insetBy(dx: 8, dy: 6))
+                    drawAspectFitImage(img, in: qRect.insetBy(dx: 6, dy: 3))
                 } else {
                     var bodyLines = [item.stemText ?? "【\(item.questionLabel) · \(item.moduleTag)】请参考上方材料与选项完成独立作答。"]
                     if let opts = item.optionsMap {
@@ -247,13 +251,13 @@ public enum PracticePDFAssembler {
                             if let val = opts[key] { bodyLines.append("\(key). \(val)") }
                         }
                     }
-                    drawParagraph(bodyLines.joined(separator: "\n"), in: qRect.insetBy(dx: 14, dy: 12), font: UIFont.systemFont(ofSize: 13.5), color: inkDark)
+                    drawParagraph(bodyLines.joined(separator: "\n"), in: qRect.insetBy(dx: 14, dy: 10), font: UIFont.systemFont(ofSize: 13.0), color: inkDark)
                 }
-                cursorY += qBlockH + 8.0
+                cursorY += qBlockH + 4.0
 
                 let scratchRect = CGRect(x: marginX, y: cursorY, width: contentW, height: scratchH)
                 drawScratchBox(scratchRect, label: "第 \(idx + 1) 题空白演算草稿区（不带旧草稿、不剧透错因，直接钢笔演算）", border: borderLight, dotColor: dotColor, inkMuted: inkMuted)
-                cursorY += scratchH + 16.0
+                cursorY += scratchH + 10.0
             }
         }
 
@@ -324,9 +328,9 @@ public enum PracticePDFAssembler {
                         inkMuted: inkMuted,
                         borderLight: borderLight
                     )
-                    cursorY = 104.0
+                    cursorY = 60.0
                 } else {
-                    cursorY = 44.0
+                    cursorY = 32.0
                 }
             }
 
@@ -463,31 +467,31 @@ public enum PracticePDFAssembler {
     ) {
         drawParagraph(
             title,
-            in: CGRect(x: marginX, y: 34, width: contentW - 190, height: 28),
-            font: UIFont.boldSystemFont(ofSize: 19),
+            in: CGRect(x: marginX, y: 14, width: contentW - 200, height: 20),
+            font: UIFont.boldSystemFont(ofSize: 15.5),
             color: inkDark
         )
         let rightPara = NSMutableParagraphStyle()
         rightPara.alignment = .right
         NSString(string: badgeText).draw(
-            in: CGRect(x: marginX + contentW - 200, y: 38, width: 200, height: 22),
+            in: CGRect(x: marginX + contentW - 200, y: 16, width: 200, height: 18),
             withAttributes: [
-                .font: UIFont.monospacedDigitSystemFont(ofSize: 11.5, weight: .semibold),
+                .font: UIFont.monospacedDigitSystemFont(ofSize: 10.5, weight: .semibold),
                 .foregroundColor: inkMuted,
                 .paragraphStyle: rightPara
             ]
         )
         drawParagraph(
             subtitle,
-            in: CGRect(x: marginX, y: 66, width: contentW, height: 22),
-            font: UIFont.systemFont(ofSize: 11.5),
+            in: CGRect(x: marginX, y: 33, width: contentW, height: 15),
+            font: UIFont.systemFont(ofSize: 9.8),
             color: inkMuted
         )
         let sep = UIBezierPath()
-        sep.move(to: CGPoint(x: marginX, y: 92))
-        sep.addLine(to: CGPoint(x: marginX + contentW, y: 92))
+        sep.move(to: CGPoint(x: marginX, y: 48))
+        sep.addLine(to: CGPoint(x: marginX + contentW, y: 48))
         borderLight.setStroke()
-        sep.lineWidth = 1.0
+        sep.lineWidth = 0.8
         sep.stroke()
     }
 
@@ -497,18 +501,18 @@ public enum PracticePDFAssembler {
         materialImages: [UIImage],
         contentW: CGFloat
     ) -> CGFloat {
-        var h: CGFloat = 26.0 + 18.0
+        var h: CGFloat = 20.0 + 6.0
         if let pImg = passageImg, pImg.size.width > 0 {
             let ratio = pImg.size.height / pImg.size.width
-            h += min(340.0, max(160.0, (contentW - 16) * ratio))
+            h += min(154.0, max(88.0, (contentW - 12) * ratio))
         }
         if !materialText.isEmpty {
-            h += estimateTextHeight(materialText, width: contentW - 24, font: UIFont.systemFont(ofSize: 13.0)) + 10.0
+            h += estimateTextHeight(materialText, width: contentW - 24, font: UIFont.systemFont(ofSize: 12.5)) + 6.0
         }
         if !materialImages.isEmpty {
-            h += CGFloat(materialImages.count) * 168.0
+            h += CGFloat(materialImages.count) * 140.0
         }
-        return max(120.0, h)
+        return max(84.0, h)
     }
 
     @discardableResult
@@ -525,49 +529,155 @@ public enum PracticePDFAssembler {
         borderLight: UIColor
     ) -> CGFloat {
         var y = startY
-        let headerRect = CGRect(x: marginX, y: y, width: contentW, height: 24)
+        let headerRect = CGRect(x: marginX, y: y, width: contentW, height: 18)
         badgeBg.setFill()
         UIBezierPath(roundedRect: headerRect, cornerRadius: 5).fill()
         drawParagraph(
             title,
-            in: headerRect.insetBy(dx: 10, dy: 4),
-            font: UIFont.systemFont(ofSize: 11.5, weight: .bold),
+            in: headerRect.insetBy(dx: 10, dy: 2.5),
+            font: UIFont.systemFont(ofSize: 10.5, weight: .bold),
             color: inkDark
         )
-        y += 28.0
+        y += 20.0
 
-        var bodyH: CGFloat = 12.0
+        var bodyH: CGFloat = 6.0
         var imgDrawH: CGFloat = 0
         if let pImg = passageImage, pImg.size.width > 0 {
             let ratio = pImg.size.height / pImg.size.width
-            imgDrawH = min(340.0, max(160.0, (contentW - 16) * ratio))
-            bodyH += imgDrawH + 8.0
+            imgDrawH = min(154.0, max(88.0, (contentW - 12) * ratio))
+            bodyH += imgDrawH
         }
-        let textH: CGFloat = materialText.isEmpty ? 0 : estimateTextHeight(materialText, width: contentW - 24, font: UIFont.systemFont(ofSize: 13.0))
+        let textH: CGFloat = materialText.isEmpty ? 0 : estimateTextHeight(materialText, width: contentW - 24, font: UIFont.systemFont(ofSize: 12.5))
         if textH > 0 {
-            bodyH += textH + 10.0
+            bodyH += textH + 6.0
         }
         if !materialImages.isEmpty {
-            bodyH += CGFloat(materialImages.count) * 168.0
+            bodyH += CGFloat(materialImages.count) * 140.0
         }
 
-        let boxRect = CGRect(x: marginX, y: y, width: contentW, height: max(90.0, bodyH))
+        let boxRect = CGRect(x: marginX, y: y, width: contentW, height: max(72.0, bodyH))
         drawCardFrame(boxRect, border: borderLight)
 
-        var innerY = boxRect.minY + 8.0
+        var innerY = boxRect.minY + 3.0
         if let pImg = passageImage, imgDrawH > 0 {
-            drawAspectFitImage(pImg, in: CGRect(x: marginX + 8, y: innerY, width: contentW - 16, height: imgDrawH))
-            innerY += imgDrawH + 8.0
+            drawAspectFitImage(pImg, in: CGRect(x: marginX + 6, y: innerY, width: contentW - 12, height: imgDrawH))
+            innerY += imgDrawH + 3.0
         }
         if textH > 0 {
-            drawParagraph(materialText, in: CGRect(x: marginX + 12, y: innerY, width: contentW - 24, height: textH + 4), font: UIFont.systemFont(ofSize: 13.0), color: inkDark)
-            innerY += textH + 10.0
+            drawParagraph(materialText, in: CGRect(x: marginX + 12, y: innerY, width: contentW - 24, height: textH + 4), font: UIFont.systemFont(ofSize: 12.5), color: inkDark)
+            innerY += textH + 6.0
         }
         for img in materialImages {
-            drawAspectFitImage(img, in: CGRect(x: marginX + 12, y: innerY, width: contentW - 24, height: 160))
-            innerY += 168.0
+            drawAspectFitImage(img, in: CGRect(x: marginX + 12, y: innerY, width: contentW - 24, height: 134))
+            innerY += 140.0
         }
         return boxRect.maxY
+    }
+
+    /// 裁除区域图像上下多余白边，并把正文段落与表格之间过大连续空白带压缩为紧凑间距（保留完整文字与表格）
+    private static func trimAndCompactImage(
+        _ image: UIImage,
+        maxBlankRunPx: Int = 26,
+        keepBlankPx: Int = 10
+    ) -> UIImage {
+        guard let cg = image.cgImage else { return image }
+        let w = cg.width
+        let h = cg.height
+        guard w > 4, h > 8 else { return image }
+
+        let bytesPerPixel = 4
+        let bytesPerRow = w * bytesPerPixel
+        var buffer = [UInt8](repeating: 255, count: h * bytesPerRow)
+        guard let ctx = CGContext(
+            data: &buffer,
+            width: w,
+            height: h,
+            bitsPerComponent: 8,
+            bytesPerRow: bytesPerRow,
+            space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ) else { return image }
+        ctx.draw(cg, in: CGRect(x: 0, y: 0, width: w, height: h))
+
+        var rowIsBlank = [Bool](repeating: true, count: h)
+        let stepX = max(1, w / 220)
+        for y in 0..<h {
+            let rowStart = y * bytesPerRow
+            var x = 0
+            while x < w {
+                let idx = rowStart + x * 4
+                let r = buffer[idx]
+                let g = buffer[idx + 1]
+                let b = buffer[idx + 2]
+                let a = buffer[idx + 3]
+                if a > 20 && (r < 245 || g < 245 || b < 245) {
+                    rowIsBlank[y] = false
+                    break
+                }
+                x += stepX
+            }
+        }
+
+        guard let firstNonBlank = rowIsBlank.firstIndex(of: false),
+              let lastNonBlank = rowIsBlank.lastIndex(of: false),
+              lastNonBlank >= firstNonBlank else {
+            return image
+        }
+
+        let outerPad = min(8, Int(2 * image.scale))
+        let minY = max(0, firstNonBlank - outerPad)
+        let maxY = min(h - 1, lastNonBlank + outerPad)
+
+        // 筛选保留的行索引：内部连续空白行超过 maxBlankRunPx 时只保留 keepBlankPx
+        var keptRows: [Int] = []
+        keptRows.reserveCapacity(maxY - minY + 1)
+        var blankStreak = 0
+        let scaledMaxRun = max(12, Int(CGFloat(maxBlankRunPx) * (image.scale / 2.0)))
+        let scaledKeep = max(4, Int(CGFloat(keepBlankPx) * (image.scale / 2.0)))
+
+        for y in minY...maxY {
+            if rowIsBlank[y] && y > firstNonBlank && y < lastNonBlank {
+                blankStreak += 1
+                if blankStreak <= scaledKeep {
+                    keptRows.append(y)
+                }
+            } else {
+                if blankStreak > scaledMaxRun {
+                    // 已经压缩了超长空白段
+                } else if blankStreak > scaledKeep {
+                    // 短空白段不需要过度截断，补回剩余行保持自然行距
+                    let extraStart = y - (blankStreak - scaledKeep)
+                    for ky in extraStart..<y {
+                        keptRows.append(ky)
+                    }
+                }
+                blankStreak = 0
+                keptRows.append(y)
+            }
+        }
+
+        let outH = keptRows.count
+        guard outH > 8, outH < h else { return image }
+
+        var outBuf = [UInt8](repeating: 255, count: outH * bytesPerRow)
+        for (dstY, srcY) in keptRows.enumerated() {
+            let srcOff = srcY * bytesPerRow
+            let dstOff = dstY * bytesPerRow
+            outBuf[dstOff..<(dstOff + bytesPerRow)] = buffer[srcOff..<(srcOff + bytesPerRow)]
+        }
+
+        guard let outCtx = CGContext(
+            data: &outBuf,
+            width: w,
+            height: outH,
+            bitsPerComponent: 8,
+            bytesPerRow: bytesPerRow,
+            space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ), let outCG = outCtx.makeImage() else {
+            return image
+        }
+        return UIImage(cgImage: outCG, scale: image.scale, orientation: image.imageOrientation)
     }
 
     private static func drawCardFrame(_ rect: CGRect, border: UIColor) {
