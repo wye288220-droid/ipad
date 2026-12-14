@@ -105,6 +105,9 @@ public struct InlineAIChatDrawerView: View {
             composerBar
         }
         .background(palette.surface)
+        .onDisappear {
+            speechRecognizer.stopListening()
+        }
         .sheet(isPresented: $showPasteSheet) {
             pasteModalView
         }

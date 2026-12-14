@@ -137,28 +137,31 @@ public enum PDFStripRenderer {
         let pixH = max(80, min(1400, Int((Double(pixW) * pageH / pageW).rounded())))
         var pixels = [UInt8](repeating: 255, count: pixW * pixH)
         let graySpace = CGColorSpaceCreateDeviceGray()
-        guard let cg = pixels.withUnsafeMutableBytes({ raw -> CGContext? in
-            guard let base = raw.baseAddress else { return nil }
-            return CGContext(
-                data: base,
-                width: pixW,
-                height: pixH,
-                bitsPerComponent: 8,
-                bytesPerRow: pixW,
-                space: graySpace,
-                bitmapInfo: CGImageAlphaInfo.none.rawValue
-            )
-        }) else {
+        let rendered = pixels.withUnsafeMutableBytes { raw -> Bool in
+            guard let base = raw.baseAddress,
+                  let cg = CGContext(
+                    data: base,
+                    width: pixW,
+                    height: pixH,
+                    bitsPerComponent: 8,
+                    bytesPerRow: pixW,
+                    space: graySpace,
+                    bitmapInfo: CGImageAlphaInfo.none.rawValue
+                  ) else {
+                return false
+            }
+            cg.setFillColor(gray: 1.0, alpha: 1.0)
+            cg.fill(CGRect(x: 0, y: 0, width: pixW, height: pixH))
+            cg.saveGState()
+            cg.scaleBy(x: CGFloat(pixW) / CGFloat(pageW), y: CGFloat(pixH) / CGFloat(pageH))
+            cg.translateBy(x: -mediaBox.minX, y: -mediaBox.minY)
+            page.draw(with: .mediaBox, to: cg)
+            cg.restoreGState()
+            return true
+        }
+        guard rendered else {
             return (fallbackTop, fallbackBottom)
         }
-
-        cg.setFillColor(gray: 1.0, alpha: 1.0)
-        cg.fill(CGRect(x: 0, y: 0, width: pixW, height: pixH))
-        cg.saveGState()
-        cg.scaleBy(x: CGFloat(pixW) / CGFloat(pageW), y: CGFloat(pixH) / CGFloat(pageH))
-        cg.translateBy(x: -mediaBox.minX, y: -mediaBox.minY)
-        page.draw(with: .mediaBox, to: cg)
-        cg.restoreGState()
 
         // 统计每一像素行的非白墨迹像素数（像素值 < 242）
         var hasInk = [Bool](repeating: false, count: pixH)

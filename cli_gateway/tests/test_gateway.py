@@ -797,7 +797,6 @@ class ExamPadHubTestCase(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp_data_dir:
             store = gw.HubDataStore(data_dir=tmp_data_dir)
             store.save_snapshot(_sample_sync_snapshot())
-
             stdio_script = GATEWAY_DIR / "mcp_stdio.py"
             requests = [
                 {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2024-11-05"}},
@@ -1065,7 +1064,7 @@ class QuestionBankTestCase(unittest.TestCase):
             c_sync, sync_res = _http_request(
                 f"{qb_url}/api/v1/sync",
                 method="POST",
-                headers=auth_hdr if False else qb_hdr,
+                headers=qb_hdr,
                 json_body=sync_payload,
             )
             self.assertEqual(c_sync, 200)
@@ -1140,6 +1139,53 @@ class QuestionBankTestCase(unittest.TestCase):
             self.assertEqual(len(msgs[0]["result"]["tools"]), 6)
             self.assertEqual(msgs[1]["result"]["structuredContent"]["questions"][0]["qid"], "11226619")
             self.assertEqual(msgs[1]["result"]["structuredContent"]["questions"][0]["material_images"], [])
+
+    def test_stem_lines_starting_with_abcd_not_misclassified_as_options_and_ttl_cache(self) -> None:
+        from question_bank import XingceQuestionBank, parse_markdown_paper
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            mod_dir = tmp_path / "01-数量关系"
+            mod_dir.mkdir(parents=True)
+            md_file = mod_dir / "2026-stem-edge.md"
+            md_file.write_text(
+                "---\n试卷: 2026 题干边界测试卷\n年份: 2026\n地区: 国考\n模块: 数量关系\n---\n\n"
+                "### 第 1 题 <sub>qid 99887701</sub>\n\n"
+                "A、B两地相距 360 千米，甲乙相向而行。\n"
+                "CPI同比上涨 2.1%，同时测算显示：\n"
+                "AI技术与 C919 产能协同提升效率 20%，问相遇时间多少小时？\n\n"
+                "- **A** 2小时\n"
+                "- B 3小时 ✅\n"
+                "**C**、4小时\n"
+                "D) 5小时\n\n"
+                "**答案**：B\n"
+                "**官方解析**：本题属于行程问题。\n",
+                encoding="utf-8",
+            )
+
+            qs = parse_markdown_paper(md_file, tmp_path)
+            self.assertEqual(len(qs), 1)
+            q = qs[0]
+            self.assertIn("A、B两地相距 360 千米", q["stem"])
+            self.assertIn("CPI同比上涨 2.1%", q["stem"])
+            self.assertIn("AI技术与 C919 产能协同提升效率 20%", q["stem"])
+            self.assertEqual(q["options"], {"A": "2小时", "B": "3小时", "C": "4小时", "D": "5小时"})
+            self.assertEqual(q["answer"], "B")
+
+            # Verify 15s TTL throttle skips repeated rglob/stat inside window
+            qb = XingceQuestionBank(root_dir=tmp_path, cache_path=tmp_path / "cache.json", scan_ttl_sec=15.0)
+            calls = 0
+            orig_iter = qb._iter_markdown_files
+
+            def counted_iter():
+                nonlocal calls
+                calls += 1
+                return orig_iter()
+
+            qb._iter_markdown_files = counted_iter  # type: ignore[method-assign]
+            _ = qb.get_stats()
+            _ = qb.find_similar(module="数量关系", question_type="行程问题")
+            self.assertEqual(calls, 0)
 
 
 if __name__ == "__main__":

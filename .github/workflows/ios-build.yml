@@ -3,10 +3,16 @@ name: iPadOS Native Build & Test
 on:
   workflow_dispatch:
   push:
+    branches:
+      - main
     paths:
       - "ios/**"
       - "schemas/**"
       - ".github/workflows/ios-build.yml"
+
+concurrency:
+  group: ios-build-${{ github.ref }}
+  cancel-in-progress: true
 
 permissions:
   contents: write

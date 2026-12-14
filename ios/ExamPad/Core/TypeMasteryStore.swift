@@ -469,7 +469,8 @@ public final class TypeMasteryStore: ObservableObject {
         var resolvedType = ""
 
         if !coreLineRaw.isEmpty {
-            let firstLine = coreLineRaw.components(separatedBy: .newlines).first?.trimmingCharacters(in: .whitespacesAndNewlines) ?? coreLineRaw
+            let cleanCore = Self.stripInlineBackticks(coreLineRaw).replacingOccurrences(of: "*", with: "")
+            let firstLine = cleanCore.components(separatedBy: .newlines).first?.trimmingCharacters(in: .whitespacesAndNewlines) ?? cleanCore
             let parts = firstLine
                 .replacingOccurrences(of: "|", with: "·")
                 .replacingOccurrences(of: "-", with: "·")
@@ -485,14 +486,18 @@ public final class TypeMasteryStore: ObservableObject {
         }
 
         if resolvedType.isEmpty {
-            resolvedType = inferTypeFromText(clean + " " + questionLabel)
+            resolvedType = inferTypeFromText(clean + " " + questionLabel, module: resolvedModule)
         }
 
         let feature = Self.stripInlineBackticks(extractSection(["【母题特征与通用解法】", "【母题特征】", "2. **最短正确解题路径**"]))
         let misconception = Self.stripInlineBackticks(extractSection(["【思路与笔迹共性误区】", "【思路与笔迹】", "1. **思路与实际笔迹偏差对照**"]))
         let retestHint = Self.stripInlineBackticks(extractSection(["【同题型复测建议】", "3. **一句话避坑规则**"]))
-        let coreTag = Self.stripInlineBackticks(coreLineRaw.isEmpty ? "\(resolvedModule) · \(resolvedType)" : (coreLineRaw.components(separatedBy: .newlines).first ?? resolvedType))
 
+        let coreTag = Self.stripInlineBackticks(
+            coreLineRaw.isEmpty
+                ? "\(resolvedModule) · \(resolvedType)"
+                : (coreLineRaw.components(separatedBy: .newlines).first ?? resolvedType)
+        ).replacingOccurrences(of: "*", with: "").trimmingCharacters(in: .whitespacesAndNewlines)
         return ParsedTypeDiagnosis(
             module: resolvedModule,
             questionType: resolvedType,
@@ -513,7 +518,7 @@ public final class TypeMasteryStore: ObservableObject {
         raw.replacingOccurrences(of: "`", with: "").trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
-    private nonisolated static func inferTypeFromText(_ raw: String) -> String {
+    private nonisolated static func inferTypeFromText(_ raw: String, module: String = "资料分析") -> String {
         let candidates = [
             "两期比重差", "基期比重", "现期比重", "基期计算", "现期计算",
             "增长量比较", "增长量计算", "混合增长率", "年均增长率", "间隔增长率", "增长率计算",
@@ -524,6 +529,10 @@ public final class TypeMasteryStore: ObservableObject {
         for c in candidates where raw.contains(c) {
             return c == "比重差" ? "两期比重差" : c
         }
+        if module.contains("数量") { return "数学运算" }
+        if module.contains("判断") { return "逻辑判断" }
+        if module.contains("言语") { return "片段阅读" }
+        if module.contains("常识") { return "常识判断" }
         return "基期与比重计算"
     }
 

@@ -229,7 +229,7 @@ public final class QuestionBankClient: Sendable {
     public func buildStatsRequest(
         gatewayURL: String,
         bearerToken: String,
-        timeoutSec: TimeInterval = 3.5
+        timeoutSec: TimeInterval = 8.0
     ) throws -> URLRequest {
         let url = try Self.buildEndpointURL(gatewayURL: gatewayURL, path: "/api/v1/question-bank/stats")
         var req = URLRequest(url: url, timeoutInterval: timeoutSec)
@@ -250,7 +250,7 @@ public final class QuestionBankClient: Sendable {
         includeImages: Bool = true,
         gatewayURL: String,
         bearerToken: String,
-        timeoutSec: TimeInterval = 3.5
+        timeoutSec: TimeInterval = 15.0
     ) throws -> URLRequest {
         let url = try Self.buildEndpointURL(gatewayURL: gatewayURL, path: "/api/v1/question-bank/similar")
         var req = URLRequest(url: url, timeoutInterval: timeoutSec)

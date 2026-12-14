@@ -80,7 +80,8 @@ public enum GradingEngine {
         analyticsSummary: ExamAnalyticsSummary?,
         slices: [PDFPageSlice] = [],
         slowThresholdSec: Int = defaultSlowThresholdSec,
-        eraseThreshold: Int = defaultEraseThreshold
+        eraseThreshold: Int = defaultEraseThreshold,
+        moduleOverrides: [String: String] = [:]
     ) -> SessionGradingReport {
         var combinedIds = Set(answerKey.keys)
         for qid in questionIds where answerKey[qid] != nil {
@@ -168,7 +169,7 @@ public enum GradingEngine {
                 strokeBox: strokeRectByQid[qid],
                 slices: slices
             )
-            let moduleTag = inferModuleTag(paperTitle: paperTitle, questionNumber: qNum)
+            let moduleTag = moduleOverrides[qid] ?? inferModuleTag(paperTitle: paperTitle, questionNumber: qNum)
             let pRect = resolvePassageCanvasRect(
                 questionNumber: qNum,
                 moduleTag: moduleTag,
