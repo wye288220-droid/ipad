@@ -16,18 +16,30 @@ public enum UITestDemoSeeder {
         now: Date = Date()
     ) {
         let args = ProcessInfo.processInfo.arguments
+        let isV18 = args.contains("-UITestV18SeedDemo")
         let isV17 = args.contains("-UITestV17SeedDemo")
         let isV16 = args.contains("-UITestV16SeedDemo")
         let isV15 = args.contains("-UITestV15SeedDemo")
         let isV14 = args.contains("-UITestV14SeedDemo")
         let isV13 = args.contains("-UITestV13SeedDemo")
-        guard isV17 || isV16 || isV15 || isV14 || isV13 else { return }
+        guard isV18 || isV17 || isV16 || isV15 || isV14 || isV13 else { return }
         guard !hasSeededInProcess else { return }
         hasSeededInProcess = true
 
-        if isV14 || isV15 || isV16 || isV17 {
+        if isV14 || isV15 || isV16 || isV17 || isV18 {
             themeSettings?.theme = .light
             PencilOnlySettings.setEnabled(true)
+        }
+        if isV18 {
+            PenNibStyle.pen.save()
+            let v18Config = AIReviewConfig(
+                preferredMode: .apiDirect,
+                apiProvider: .deepseek,
+                baseURL: AIAPIProvider.deepseek.defaultBaseURL,
+                model: "deepseek-v4-preview",
+                recentCustomModels: [AIAPIProvider.deepseek.rawValue: ["deepseek-v4-preview"]]
+            )
+            v18Config.save()
         }
 
         let mockPdfData = MockExamPDFGenerator.generateMockPaperData()
@@ -63,7 +75,7 @@ public enum UITestDemoSeeder {
             now: now
         )
 
-        if isV16 || isV17 {
+        if isV16 || isV17 || isV18 {
             seedV16GradingAndSpacedReview(
                 loadedMock: loadedMock,
                 answerKeyStore: answerKeyStore,
@@ -72,7 +84,7 @@ public enum UITestDemoSeeder {
             )
         }
 
-        if isV17 {
+        if isV17 || isV18 {
             seedV17TypeMasteryAndVoice(
                 loadedMock: loadedMock,
                 memoryStore: memoryStore,
@@ -239,7 +251,7 @@ public enum UITestDemoSeeder {
         now: Date
     ) {
         if memoryStore.ledger.isEmpty {
-            try? memoryStore.saveUserCustomNotes("1. 资料分析比重差先看方向再算数值，首位接近才精算。\n2. 数量关系优先设最小公倍数，少列高次方程。\n3. 判断推理注意因果倒置与偷换概念。")
+            try? memoryStore.saveUserCustomNotes("1. 资料分析比重差先看方向再算数值，首位接近再精算。\n2. 数量关系优先设最小公倍数，少列高次方程。\n3. 判断推理注意因果倒置与偷换概念。")
 
             let cal = StudyDashboardMetrics.defaultCalendar
             let todayStart = cal.startOfDay(for: now)
