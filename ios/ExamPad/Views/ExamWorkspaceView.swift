@@ -187,6 +187,7 @@ public struct ExamWorkspaceView: View {
         }
         .onDisappear {
             clockTickTimer?.invalidate()
+            inlineVoiceRecognizer.stopListening()
         }
         .fileImporter(
             isPresented: $showPdfImporter,
@@ -267,7 +268,7 @@ public struct ExamWorkspaceView: View {
                 answerKeyStore: answerKeyStore,
                 spacedReviewStore: spacedReviewStore,
                 typeMasteryStore: typeMasteryStore,
-                practiceMetadata: practiceMetadata,
+                practiceMetadata: $practiceMetadata,
                 palette: palette,
                 onStartVoiceReview: { item in
                     startVoiceReviewFromGrading(item)
@@ -1746,7 +1747,7 @@ public struct ExamWorkspaceView: View {
             do {
                 let reply = try await service.sendChatTurn(
                     config: cfg,
-                    thread: updatedThread,
+                    thread: thread,
                     userMessage: promptToSend,
                     overlayImages: overlayImages,
                     memoryContext: memoryCtx
