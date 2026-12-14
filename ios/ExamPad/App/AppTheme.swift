@@ -1,5 +1,6 @@
 import SwiftUI
 import UIKit
+import PencilKit
 
 /// shadcn/ui New York / Zinc 视觉体系与三档界面比例预设
 public enum UIScalePreset: String, CaseIterable, Codable, Identifiable {
@@ -84,6 +85,53 @@ public enum PencilOnlySettings {
 
     public static func setEnabled(_ enabled: Bool, defaults: UserDefaults = .standard) {
         defaults.set(enabled, forKey: storageKey)
+    }
+}
+
+/// 三档笔锋手感：无笔锋（等宽中性笔）/ 轻笔锋（简洁走珠笔）/ 钢笔锋（压感钢笔）
+public enum PenNibStyle: String, CaseIterable, Codable, Identifiable, Sendable {
+    case monoline
+    case pen
+    case fountainPen
+
+    public var id: String { rawValue }
+
+    public var label: String {
+        switch self {
+        case .monoline: return "无笔锋"
+        case .pen: return "轻笔锋"
+        case .fountainPen: return "钢笔锋"
+        }
+    }
+
+    public var shortSubtitle: String {
+        switch self {
+        case .monoline: return "等宽中性笔 · 写数字最利落"
+        case .pen: return "简洁轻笔锋 · 顺滑不夸张"
+        case .fountainPen: return "压感钢笔锋 · 提按有粗细"
+        }
+    }
+
+    public var pkInkType: PKInkingTool.InkType {
+        switch self {
+        case .monoline: return .monoline
+        case .pen: return .pen
+        case .fountainPen: return .fountainPen
+        }
+    }
+
+    public static let storageKey = "exam_pad_pen_nib_style_v1"
+
+    public static func loadSaved(defaults: UserDefaults = .standard) -> PenNibStyle {
+        guard let raw = defaults.string(forKey: storageKey),
+              let style = PenNibStyle(rawValue: raw) else {
+            return .pen
+        }
+        return style
+    }
+
+    public func save(to defaults: UserDefaults = .standard) {
+        defaults.set(rawValue, forKey: Self.storageKey)
     }
 }
 
