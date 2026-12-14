@@ -120,7 +120,7 @@ extension ExamWorkspaceView {
             do {
                 replyText = try await service.sendChatTurn(
                     config: cfg,
-                    thread: updatedThread,
+                    thread: thread,
                     userMessage: fullPrompt,
                     overlayImages: overlayImages,
                     memoryContext: memCtx

@@ -328,4 +328,65 @@ final class V17CanvasVoiceAndTypeMasteryTests: XCTestCase {
         let page0 = doc.page(at: 0)?.string ?? ""
         XCTAssertTrue(page0.contains("完整材料"))
     }
+
+    func testDiagnosisParsingStripsMarkdownAndRespectsModuleFallbacks() {
+        let mdDiag = """
+        - **【核心题型】**：**`资料分析 · 两期比重差`**
+        【母题特征与通用解法】先看升降再比大小。
+        """
+        let parsed = TypeMasteryStore.parseStructuredDiagnosis(mdDiag, fallbackModule: "资料分析", questionLabel: "第 1 题")
+        XCTAssertEqual(parsed.module, "资料分析")
+        XCTAssertEqual(parsed.questionType, "两期比重差")
+        XCTAssertFalse(parsed.coreTagLine.contains("`"))
+        XCTAssertFalse(parsed.coreTagLine.contains("*"))
+
+        let quant = TypeMasteryStore.parseStructuredDiagnosis("暂无固定标签", fallbackModule: "数量关系", questionLabel: "第 5 题")
+        XCTAssertEqual(quant.questionType, "数学运算")
+
+        let logic = TypeMasteryStore.parseStructuredDiagnosis("暂无固定标签", fallbackModule: "判断推理", questionLabel: "第 6 题")
+        XCTAssertEqual(logic.questionType, "逻辑判断")
+
+        let verbal = TypeMasteryStore.parseStructuredDiagnosis("暂无固定标签", fallbackModule: "言语理解", questionLabel: "第 7 题")
+        XCTAssertEqual(verbal.questionType, "片段阅读")
+    }
+
+    func testMultiStemImagesAssemblyAndGradingModuleOverridesAndIdempotencyFlag() throws {
+        let samplePngB64 = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
+        let q = BankQuestionItem(
+            qid: "bank_multi_img",
+            paperTitle: "2025 图形推理专项",
+            year: 2025,
+            region: "国考",
+            module: "判断推理",
+            questionType: "图形推理",
+            stem: "从所给的四个选项中，选择最合适的一个填入问号处。",
+            stemImages: [samplePngB64, samplePngB64, samplePngB64],
+            options: ["A": "图1", "B": "图2", "C": "图3", "D": "图4"],
+            answer: "C"
+        )
+        let paper = PracticePDFAssembler.assembleFromBankQuestions(
+            questions: [q],
+            targetModule: "判断推理",
+            targetQuestionType: "图形推理"
+        )
+        let doc = try XCTUnwrap(PDFDocument(data: paper.pdfData))
+        XCTAssertGreaterThanOrEqual(doc.pageCount, 1)
+
+        let report = GradingEngine.grade(
+            sessionId: "s_override_01",
+            paperHash: "h_override",
+            paperTitle: "同题型复测卷",
+            questionIds: ["q001"],
+            userAnswers: ["q001": .A],
+            answerKey: ["q001": .C],
+            analyticsSummary: nil,
+            moduleOverrides: ["q001": "判断推理"]
+        )
+        XCTAssertEqual(report.items.first?.moduleTag, "判断推理")
+
+        var meta = ActivePracticeSessionMetadata(context: .typeRetest(module: "判断推理", questionType: "图形推理", bankQids: ["bank_multi_img"]))
+        XCTAssertNil(meta.appliedGradingSessionId)
+        meta.appliedGradingSessionId = "s_override_01"
+        XCTAssertEqual(meta.appliedGradingSessionId, "s_override_01")
+    }
 }
