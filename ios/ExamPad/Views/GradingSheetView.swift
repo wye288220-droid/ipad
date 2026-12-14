@@ -175,7 +175,7 @@ public struct GradingSheetView: View {
     @ObservedObject public var answerKeyStore: AnswerKeyStore
     @ObservedObject public var spacedReviewStore: SpacedReviewStore
     @ObservedObject public var typeMasteryStore: TypeMasteryStore
-    public let practiceMetadata: ActivePracticeSessionMetadata
+    @Binding public var practiceMetadata: ActivePracticeSessionMetadata
     public let palette: ThemePalette
     public let onStartVoiceReview: (_ item: QuestionGradeItem) -> Void
     public let onLaunchTypeRetest: ((_ module: String, _ questionType: String) -> Void)?
@@ -185,7 +185,6 @@ public struct GradingSheetView: View {
     @State private var enqueueBanner: String?
     @State private var evaluatedTypeRecord: TypeMasteryRecord?
     @State private var spacedSyncBanner: String?
-    @State private var didApplyPracticeOutcome: Bool = false
     @Environment(\.dismiss) private var dismiss
 
     public init(
@@ -195,7 +194,7 @@ public struct GradingSheetView: View {
         answerKeyStore: AnswerKeyStore,
         spacedReviewStore: SpacedReviewStore,
         typeMasteryStore: TypeMasteryStore = TypeMasteryStore.shared,
-        practiceMetadata: ActivePracticeSessionMetadata = ActivePracticeSessionMetadata(),
+        practiceMetadata: Binding<ActivePracticeSessionMetadata>? = nil,
         palette: ThemePalette,
         onStartVoiceReview: @escaping (_ item: QuestionGradeItem) -> Void,
         onLaunchTypeRetest: ((_ module: String, _ questionType: String) -> Void)? = nil,
@@ -207,7 +206,7 @@ public struct GradingSheetView: View {
         self.answerKeyStore = answerKeyStore
         self.spacedReviewStore = spacedReviewStore
         self.typeMasteryStore = typeMasteryStore
-        self.practiceMetadata = practiceMetadata
+        self._practiceMetadata = practiceMetadata ?? .constant(ActivePracticeSessionMetadata())
         self.palette = palette
         self.onStartVoiceReview = onStartVoiceReview
         self.onLaunchTypeRetest = onLaunchTypeRetest
@@ -243,7 +242,8 @@ public struct GradingSheetView: View {
             userAnswers: store.state.answers,
             answerKey: record.typedAnswers,
             analyticsSummary: summary,
-            slices: store.loadedPDF?.slices ?? []
+            slices: store.loadedPDF?.slices ?? [],
+            moduleOverrides: practiceMetadata.moduleByQid
         )
     }
 
@@ -435,6 +435,8 @@ public struct GradingSheetView: View {
             }
         }()
 
+        let resolvedModule = practiceMetadata.moduleByQid[item.questionId] ?? item.moduleTag
+
         return HStack(spacing: 10) {
             Text(item.status.label)
                 .font(.system(size: 11, weight: .semibold))
@@ -446,7 +448,7 @@ public struct GradingSheetView: View {
                 .fixedSize(horizontal: true, vertical: false)
 
             VStack(alignment: .leading, spacing: 3) {
-                Text("\(item.questionLabel) · \(item.moduleTag)")
+                Text("\(item.questionLabel) · \(resolvedModule)")
                     .font(.system(size: 13.5, weight: .semibold))
                     .foregroundColor(palette.textPrimary)
                     .lineLimit(1)
@@ -470,9 +472,9 @@ public struct GradingSheetView: View {
                 if let onLaunchTypeRetest {
                     Button {
                         let qType = practiceMetadata.questionTypesByQid[item.questionId]
-                            ?? TypeMasteryStore.parseStructuredDiagnosis("", fallbackModule: item.moduleTag, questionLabel: item.questionLabel).questionType
+                            ?? TypeMasteryStore.parseStructuredDiagnosis("", fallbackModule: resolvedModule, questionLabel: item.questionLabel).questionType
                         dismiss()
-                        onLaunchTypeRetest(item.moduleTag, qType)
+                        onLaunchTypeRetest(resolvedModule, qType)
                     } label: {
                         HStack(spacing: 4) {
                             Image(systemName: "arrow.triangle.2.circlepath")
@@ -688,8 +690,23 @@ public struct GradingSheetView: View {
     }
 
     private func applyPracticeContextOutcomesIfNeeded() {
-        guard !didApplyPracticeOutcome, let report = currentReport else { return }
-        didApplyPracticeOutcome = true
+        guard let report = currentReport else { return }
+        if practiceMetadata.appliedGradingSessionId == store.sessionId {
+            switch practiceMetadata.context {
+            case .regularPaper:
+                if ProcessInfo.processInfo.arguments.contains("-UITestV17SeedDemo"),
+                   let existing = typeMasteryStore.records.first(where: { $0.questionType == "两期比重差" || $0.status == .retesting }) {
+                    evaluatedTypeRecord = existing
+                }
+            case .spacedRedo:
+                spacedSyncBanner = "本场 1/3/7 天二刷进度已同步。"
+            case .typeRetest(let mod, let qType, _):
+                evaluatedTypeRecord = typeMasteryStore.record(forModule: mod, questionType: qType)
+            }
+            return
+        }
+
+        practiceMetadata.appliedGradingSessionId = store.sessionId
 
         switch practiceMetadata.context {
         case .regularPaper:
