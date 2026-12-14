@@ -38,6 +38,7 @@ public struct InfiniteExamCanvasView: UIViewRepresentable {
     public let boldColorHex: String
     public let pencilOnly: Bool
     public let appearanceTheme: AppAppearanceTheme
+    public let nibStyle: PenNibStyle
     @Binding public var viewport: CanvasViewport
     public let fitTrigger: Int
     public let zoomAdjustTrigger: Int
@@ -59,6 +60,7 @@ public struct InfiniteExamCanvasView: UIViewRepresentable {
         boldColorHex: String,
         pencilOnly: Bool,
         appearanceTheme: AppAppearanceTheme = .light,
+        nibStyle: PenNibStyle = PenNibStyle.loadSaved(),
         viewport: Binding<CanvasViewport>,
         fitTrigger: Int,
         zoomAdjustTrigger: Int,
@@ -79,6 +81,7 @@ public struct InfiniteExamCanvasView: UIViewRepresentable {
         self.boldColorHex = boldColorHex
         self.pencilOnly = pencilOnly
         self.appearanceTheme = appearanceTheme
+        self.nibStyle = nibStyle
         self._viewport = viewport
         self.fitTrigger = fitTrigger
         self.zoomAdjustTrigger = zoomAdjustTrigger
@@ -158,7 +161,8 @@ public struct InfiniteExamCanvasView: UIViewRepresentable {
             boldColorHex: boldColorHex,
             pencilOnly: pencilOnly,
             locked: store.locked,
-            theme: appearanceTheme
+            theme: appearanceTheme,
+            nibStyle: nibStyle
         )
         context.coordinator.syncStrokesFromStore(store)
 
@@ -179,7 +183,8 @@ public struct InfiniteExamCanvasView: UIViewRepresentable {
             boldColorHex: boldColorHex,
             pencilOnly: pencilOnly,
             locked: store.locked,
-            theme: appearanceTheme
+            theme: appearanceTheme,
+            nibStyle: nibStyle
         )
         coord.syncStrokesFromStore(store)
         coord.updateVisiblePDFTiles(store: store, force: false)
@@ -223,25 +228,31 @@ public struct InfiniteExamCanvasView: UIViewRepresentable {
         canvas.overrideUserInterfaceStyle = .light
     }
 
-    /// 构造 v1.4 原生钢笔笔锋 / 荧光笔工具实例
+    /// 构造可切换三档笔锋 / 荧光笔工具实例（默认 .fountainPen 兼容既有单测）
     public static func makeInkingTool(
         slot: PenSlot,
         boldColorHex: String = CanvasConstants.boldPaletteHex[0],
-        palette: ThemePalette
+        palette: ThemePalette,
+        nibStyle: PenNibStyle = .fountainPen
     ) -> PKInkingTool {
         switch slot {
         case .fine:
-            return PKInkingTool(.fountainPen, color: palette.finePenUI, width: 2.2)
+            return PKInkingTool(nibStyle.pkInkType, color: palette.finePenUI, width: 2.2)
         case .bold:
-            return PKInkingTool(.fountainPen, color: palette.boldColorUI(canonicalHex: boldColorHex), width: 4.2)
+            return PKInkingTool(nibStyle.pkInkType, color: palette.boldColorUI(canonicalHex: boldColorHex), width: 4.2)
         case .highlighter:
             return PKInkingTool(.marker, color: UIColor(hex: "#FACC15").withAlphaComponent(palette.highlighterAlpha), width: 14.0)
         }
     }
 
-    /// 构造带钢笔起收笔锥度（笔锋）与压感映射的 PKStroke
-    public static func buildPKStroke(from rec: ActiveStrokeRecord, style: StrokeStyleMeta, palette: ThemePalette) -> PKStroke? {
-        Coordinator.buildPKStroke(from: rec, style: style, palette: palette)
+    /// 构造按笔锋档位映射起收笔与压感的 PKStroke
+    public static func buildPKStroke(
+        from rec: ActiveStrokeRecord,
+        style: StrokeStyleMeta,
+        palette: ThemePalette,
+        nibStyle: PenNibStyle = .fountainPen
+    ) -> PKStroke? {
+        Coordinator.buildPKStroke(from: rec, style: style, palette: palette, nibStyle: nibStyle)
     }
 
     private static func makeGridTileImage(theme: AppAppearanceTheme) -> UIImage {
@@ -281,6 +292,7 @@ public struct InfiniteExamCanvasView: UIViewRepresentable {
             let pencilOnly: Bool
             let locked: Bool
             let theme: AppAppearanceTheme
+            let nibStyle: PenNibStyle
         }
 
         private struct VisibleTileSignature: Equatable {
@@ -475,14 +487,16 @@ public struct InfiniteExamCanvasView: UIViewRepresentable {
             boldColorHex: String,
             pencilOnly: Bool,
             locked: Bool,
-            theme: AppAppearanceTheme
+            theme: AppAppearanceTheme,
+            nibStyle: PenNibStyle
         ) {
             let sig = ToolConfigSignature(
                 tool: tool,
                 boldColorHex: boldColorHex,
                 pencilOnly: pencilOnly,
                 locked: locked,
-                theme: theme
+                theme: theme,
+                nibStyle: nibStyle
             )
             guard sig != lastToolConfigSignature else { return }
             guard let scrollView, let pkCanvasView, let pinOverlayView else { return }
@@ -509,11 +523,11 @@ public struct InfiniteExamCanvasView: UIViewRepresentable {
 
             switch tool {
             case .fine:
-                pkCanvasView.tool = InfiniteExamCanvasView.makeInkingTool(slot: .fine, boldColorHex: boldColorHex, palette: palette)
+                pkCanvasView.tool = InfiniteExamCanvasView.makeInkingTool(slot: .fine, boldColorHex: boldColorHex, palette: palette, nibStyle: nibStyle)
             case .bold:
-                pkCanvasView.tool = InfiniteExamCanvasView.makeInkingTool(slot: .bold, boldColorHex: boldColorHex, palette: palette)
+                pkCanvasView.tool = InfiniteExamCanvasView.makeInkingTool(slot: .bold, boldColorHex: boldColorHex, palette: palette, nibStyle: nibStyle)
             case .highlighter:
-                pkCanvasView.tool = InfiniteExamCanvasView.makeInkingTool(slot: .highlighter, boldColorHex: boldColorHex, palette: palette)
+                pkCanvasView.tool = InfiniteExamCanvasView.makeInkingTool(slot: .highlighter, boldColorHex: boldColorHex, palette: palette, nibStyle: nibStyle)
             case .eraser:
                 pkCanvasView.tool = PKEraserTool(.vector)
             case .hand, .pinFloat, .aiAnnotate:
@@ -540,7 +554,7 @@ public struct InfiniteExamCanvasView: UIViewRepresentable {
             var nextTracked: [TrackedStroke] = []
             for rec in storeActive {
                 let style = store.strokeStyles[rec.strokeId] ?? PenSlot.fine.defaultStyle()
-                if let pkStroke = Self.buildPKStroke(from: rec, style: style, palette: palette) {
+                if let pkStroke = Self.buildPKStroke(from: rec, style: style, palette: palette, nibStyle: parent.nibStyle) {
                     rebuilt.append(pkStroke)
                     nextTracked.append(Self.makeTracked(strokeId: rec.strokeId, stroke: pkStroke))
                 }
@@ -953,10 +967,15 @@ public struct InfiniteExamCanvasView: UIViewRepresentable {
             return out
         }
 
-        public static func buildPKStroke(from rec: ActiveStrokeRecord, style: StrokeStyleMeta, palette: ThemePalette) -> PKStroke? {
+        public static func buildPKStroke(
+            from rec: ActiveStrokeRecord,
+            style: StrokeStyleMeta,
+            palette: ThemePalette,
+            nibStyle: PenNibStyle = .fountainPen
+        ) -> PKStroke? {
             guard !rec.samples.isEmpty else { return nil }
             let isHighlighter = (style.slot == "highlighter")
-            let inkType: PKInk.InkType = isHighlighter ? .marker : .fountainPen
+            let inkType: PKInk.InkType = isHighlighter ? .marker : nibStyle.pkInkType
             let color = palette.displayUIColor(for: style)
             let ink = PKInk(inkType, color: color)
             let startSec = TimeInterval(rec.startTs) / 1000.0
@@ -969,8 +988,19 @@ public struct InfiniteExamCanvasView: UIViewRepresentable {
             for (idx, s) in rec.samples.enumerated() {
                 let offset = max(0, TimeInterval(s.ts - rec.startTs) / 1000.0)
                 let pointWidth: CGFloat
-                if isHighlighter || count <= 1 {
+                if isHighlighter || count <= 1 || nibStyle == .monoline {
                     pointWidth = baseWidth
+                } else if nibStyle == .pen {
+                    let startScale: CGFloat = idx == 0 ? 0.85 : 1.0
+                    let endScale: CGFloat = (idx == count - 1) ? 0.85 : 1.0
+                    let taper = min(startScale, endScale)
+                    let forceScale: CGFloat = {
+                        if let rawF = s.f, rawF.isFinite, rawF > 0 {
+                            return min(1.05, max(0.92, 0.94 + CGFloat(rawF) * 0.08))
+                        }
+                        return 1.0
+                    }()
+                    pointWidth = max(0.8, min(baseWidth * 1.08, baseWidth * taper * forceScale))
                 } else {
                     let startScale = idx < 3 ? (0.58 + CGFloat(idx) * 0.14) : 1.0
                     let distFromEnd = count - 1 - idx
