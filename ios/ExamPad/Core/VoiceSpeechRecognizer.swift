@@ -29,6 +29,7 @@ public final class VoiceSpeechRecognizer: ObservableObject {
     private var recognitionTask: SFSpeechRecognitionTask?
     private var prefixText: String = ""
     private var transcriptHandler: ((String) -> Void)?
+    private var captureGeneration: Int = 0
 
     public init(localeIdentifier: String = "zh-CN") {
         self.speechRecognizer = SFSpeechRecognizer(locale: Locale(identifier: localeIdentifier))
@@ -49,6 +50,8 @@ public final class VoiceSpeechRecognizer: ObservableObject {
         existingText: String,
         onTranscriptUpdate: @escaping (String) -> Void
     ) {
+        captureGeneration &+= 1
+        let gen = captureGeneration
         stopAudioPipelineOnly()
         prefixText = existingText.trimmingCharacters(in: .whitespacesAndNewlines)
         transcriptHandler = onTranscriptUpdate
@@ -66,19 +69,19 @@ public final class VoiceSpeechRecognizer: ObservableObject {
         state = .requestingPermission
         SFSpeechRecognizer.requestAuthorization { [weak self] authStatus in
             Task { @MainActor [weak self] in
-                guard let self else { return }
+                guard let self, self.captureGeneration == gen else { return }
                 guard authStatus == .authorized else {
                     self.state = .unavailable("未获得语音识别权限，请在系统设置开启后使用。")
                     return
                 }
                 AVAudioApplication.requestRecordPermission { [weak self] granted in
                     Task { @MainActor [weak self] in
-                        guard let self else { return }
+                        guard let self, self.captureGeneration == gen else { return }
                         guard granted else {
                             self.state = .unavailable("未获得麦克风权限，请在系统设置开启后使用。")
                             return
                         }
-                        self.beginAudioCapture(recognizer: speechRecognizer)
+                        self.beginAudioCapture(recognizer: speechRecognizer, generation: gen)
                     }
                 }
             }
@@ -86,6 +89,7 @@ public final class VoiceSpeechRecognizer: ObservableObject {
     }
 
     public func stopListening() {
+        captureGeneration &+= 1
         stopAudioPipelineOnly()
         if case .unavailable = state {
             return
@@ -93,7 +97,8 @@ public final class VoiceSpeechRecognizer: ObservableObject {
         state = .idle
     }
 
-    private func beginAudioCapture(recognizer: SFSpeechRecognizer) {
+    private func beginAudioCapture(recognizer: SFSpeechRecognizer, generation gen: Int) {
+        guard captureGeneration == gen else { return }
         do {
             let session = AVAudioSession.sharedInstance()
             try session.setCategory(.record, mode: .measurement, options: [.duckOthers])
@@ -117,7 +122,8 @@ public final class VoiceSpeechRecognizer: ObservableObject {
                 request.append(buffer)
                 let rms = Self.computeNormalizedRMS(buffer: buffer)
                 Task { @MainActor [weak self] in
-                    self?.audioLevel = rms
+                    guard let self, self.captureGeneration == gen else { return }
+                    self.audioLevel = rms
                 }
             }
 
@@ -133,7 +139,7 @@ public final class VoiceSpeechRecognizer: ObservableObject {
                 let isFinal = result?.isFinal ?? false
                 let errMsg = error?.localizedDescription
                 Task { @MainActor [weak self] in
-                    guard let self else { return }
+                    guard let self, self.captureGeneration == gen else { return }
                     if let spoken, !spoken.isEmpty {
                         let combined = self.prefixText.isEmpty
                             ? spoken

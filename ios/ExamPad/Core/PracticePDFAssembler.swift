@@ -18,6 +18,7 @@ public struct ActivePracticeSessionMetadata: Equatable, Sendable {
     public var spacedItemIdsByQid: [String: String]
     public var usedDemoFallback: Bool
     public var setupHint: String?
+    public var appliedGradingSessionId: String?
 
     public init(
         context: WorkspacePracticeContext = .regularPaper,
@@ -26,7 +27,8 @@ public struct ActivePracticeSessionMetadata: Equatable, Sendable {
         bankQidsByQid: [String: String] = [:],
         spacedItemIdsByQid: [String: String] = [:],
         usedDemoFallback: Bool = false,
-        setupHint: String? = nil
+        setupHint: String? = nil,
+        appliedGradingSessionId: String? = nil
     ) {
         self.context = context
         self.questionTypesByQid = questionTypesByQid
@@ -35,6 +37,7 @@ public struct ActivePracticeSessionMetadata: Equatable, Sendable {
         self.spacedItemIdsByQid = spacedItemIdsByQid
         self.usedDemoFallback = usedDemoFallback
         self.setupHint = setupHint
+        self.appliedGradingSessionId = appliedGradingSessionId
     }
 }
 
@@ -393,7 +396,7 @@ public enum PracticePDFAssembler {
                     }
                 }
                 let optsH = optionsText.isEmpty ? 20.0 : estimateTextHeight(optionsText, width: contentW - 36, font: optFont)
-                let stemImgsH: CGFloat = stemImgs.isEmpty ? 0 : min(180.0, CGFloat(stemImgs.count) * 140.0)
+                let stemImgsH: CGFloat = CGFloat(stemImgs.count) * 136.0
                 let qCardH = stemTextH + stemImgsH + optsH + 34.0
                 let scratchH: CGFloat = 210.0
 
@@ -588,35 +591,42 @@ public enum PracticePDFAssembler {
         let bytesPerPixel = 4
         let bytesPerRow = w * bytesPerPixel
         var buffer = [UInt8](repeating: 255, count: h * bytesPerRow)
-        guard let ctx = CGContext(
-            data: &buffer,
-            width: w,
-            height: h,
-            bitsPerComponent: 8,
-            bytesPerRow: bytesPerRow,
-            space: CGColorSpaceCreateDeviceRGB(),
-            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-        ) else { return image }
-        ctx.draw(cg, in: CGRect(x: 0, y: 0, width: w, height: h))
-
         var rowIsBlank = [Bool](repeating: true, count: h)
         let stepX = max(1, w / 220)
-        for y in 0..<h {
-            let rowStart = y * bytesPerRow
-            var x = 0
-            while x < w {
-                let idx = rowStart + x * 4
-                let r = buffer[idx]
-                let g = buffer[idx + 1]
-                let b = buffer[idx + 2]
-                let a = buffer[idx + 3]
-                if a > 20 && (r < 245 || g < 245 || b < 245) {
-                    rowIsBlank[y] = false
-                    break
-                }
-                x += stepX
+        let scanned = buffer.withUnsafeMutableBytes { rawBuf -> Bool in
+            guard let base = rawBuf.baseAddress,
+                  let ctx = CGContext(
+                    data: base,
+                    width: w,
+                    height: h,
+                    bitsPerComponent: 8,
+                    bytesPerRow: bytesPerRow,
+                    space: CGColorSpaceCreateDeviceRGB(),
+                    bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+                  ) else {
+                return false
             }
+            ctx.draw(cg, in: CGRect(x: 0, y: 0, width: w, height: h))
+            let ptr = rawBuf.bindMemory(to: UInt8.self)
+            for y in 0..<h {
+                let rowStart = y * bytesPerRow
+                var x = 0
+                while x < w {
+                    let idx = rowStart + x * 4
+                    let r = ptr[idx]
+                    let g = ptr[idx + 1]
+                    let b = ptr[idx + 2]
+                    let a = ptr[idx + 3]
+                    if a > 20 && (r < 245 || g < 245 || b < 245) {
+                        rowIsBlank[y] = false
+                        break
+                    }
+                    x += stepX
+                }
+            }
+            return true
         }
+        guard scanned else { return image }
 
         guard let firstNonBlank = rowIsBlank.firstIndex(of: false),
               let lastNonBlank = rowIsBlank.lastIndex(of: false),
@@ -666,17 +676,22 @@ public enum PracticePDFAssembler {
             outBuf[dstOff..<(dstOff + bytesPerRow)] = buffer[srcOff..<(srcOff + bytesPerRow)]
         }
 
-        guard let outCtx = CGContext(
-            data: &outBuf,
-            width: w,
-            height: outH,
-            bitsPerComponent: 8,
-            bytesPerRow: bytesPerRow,
-            space: CGColorSpaceCreateDeviceRGB(),
-            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-        ), let outCG = outCtx.makeImage() else {
-            return image
+        let outCG: CGImage? = outBuf.withUnsafeMutableBytes { rawOut in
+            guard let base = rawOut.baseAddress,
+                  let outCtx = CGContext(
+                    data: base,
+                    width: w,
+                    height: outH,
+                    bitsPerComponent: 8,
+                    bytesPerRow: bytesPerRow,
+                    space: CGColorSpaceCreateDeviceRGB(),
+                    bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+                  ) else {
+                return nil
+            }
+            return outCtx.makeImage()
         }
+        guard let outCG else { return image }
         return UIImage(cgImage: outCG, scale: image.scale, orientation: image.imageOrientation)
     }
 
