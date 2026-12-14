@@ -13,6 +13,10 @@ public struct AIConfigEditorView: View {
 
     @State private var isTestingConnection: Bool = false
     @State private var isTestingGateway: Bool = false
+    @State private var isFetchingModels: Bool = false
+    @State private var fetchedModels: [String] = []
+    @State private var modelFilterText: String = ""
+    @State private var modelFetchMessage: String?
     @State private var feedback: String?
 
     private let keychain = KeychainHelper()
@@ -58,6 +62,10 @@ public struct AIConfigEditorView: View {
         .onAppear {
             keySavedForCurrentProvider = keychain.hasKey(for: config.apiProvider)
             gatewayTokenSaved = keychain.hasGatewayToken()
+            seedFetchedModelsForUITestIfNeeded()
+        }
+        .onChange(of: config.apiProvider) { _, _ in
+            seedFetchedModelsForUITestIfNeeded()
         }
     }
 
@@ -297,9 +305,150 @@ public struct AIConfigEditorView: View {
                     apiProviderButton(for: provider)
                 }
             }
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("api_provider_picker")
 
             labeledField(title: "Base URL", text: $config.baseURL, placeholder: config.apiProvider.defaultBaseURL)
-            labeledField(title: "模型名称 (Model)", text: $config.model, placeholder: config.apiProvider.defaultModel)
+
+            if config.apiProvider == .openAICompatible {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 6) {
+                        Text("快捷接口:")
+                            .font(.system(size: 10.5))
+                            .foregroundColor(palette.textSecondary)
+                        ForEach(AIAPIProvider.openAICompatibleQuickPresets, id: \.name) { preset in
+                            Button(preset.name) {
+                                config.baseURL = preset.baseURL
+                            }
+                            .font(.system(size: 10.5, weight: .medium))
+                            .foregroundColor(config.baseURL == preset.baseURL ? palette.activeFg : palette.textPrimary)
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 3)
+                            .background(config.baseURL == preset.baseURL ? palette.activeBg : palette.muted)
+                            .cornerRadius(4)
+                            .overlay(RoundedRectangle(cornerRadius: 4).stroke(palette.border, lineWidth: 0.8))
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+            }
+
+            VStack(alignment: .leading, spacing: 5) {
+                Text("模型名称 (Model · 支持手填任意未来新模型)")
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundColor(palette.textSecondary)
+                HStack(spacing: 6) {
+                    TextField(config.apiProvider.defaultModel, text: $config.model)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled(true)
+                        .font(.system(size: 12.5))
+                        .foregroundColor(palette.textPrimary)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 5)
+                        .background(palette.muted)
+                        .cornerRadius(AppTheme.innerRadius)
+                        .overlay(RoundedRectangle(cornerRadius: AppTheme.innerRadius).stroke(palette.border, lineWidth: 1))
+                        .accessibilityIdentifier("api_model_input")
+
+                    Button {
+                        fetchLatestModels()
+                    } label: {
+                        HStack(spacing: 4) {
+                            if isFetchingModels {
+                                ProgressView().controlSize(.mini)
+                            } else {
+                                Image(systemName: "arrow.clockwise")
+                                    .font(.system(size: 11, weight: .semibold))
+                            }
+                            Text(isFetchingModels ? "拉取中" : "拉取模型")
+                                .font(.system(size: 11.5, weight: .semibold))
+                        }
+                        .foregroundColor(palette.activeFg)
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 6)
+                        .background(palette.activeBg)
+                        .cornerRadius(AppTheme.innerRadius)
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(isFetchingModels)
+                    .accessibilityIdentifier("fetch_models_btn")
+                }
+
+                // 快捷预设与历史手填模型胶囊
+                let quickModels = combinedQuickModels(for: config.apiProvider)
+                if !quickModels.isEmpty {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 5) {
+                            ForEach(quickModels, id: \.self) { mName in
+                                let isChosen = (config.model == mName)
+                                Button(mName) {
+                                    config.model = mName
+                                }
+                                .font(.system(size: 10.5, weight: isChosen ? .semibold : .medium))
+                                .foregroundColor(isChosen ? palette.activeFg : palette.textPrimary)
+                                .padding(.horizontal, 7)
+                                .padding(.vertical, 3)
+                                .background(isChosen ? palette.activeBg : palette.muted)
+                                .cornerRadius(4)
+                                .overlay(RoundedRectangle(cornerRadius: 4).stroke(isChosen ? Color.clear : palette.border, lineWidth: 0.8))
+                                .buttonStyle(.plain)
+                            }
+                        }
+                    }
+                }
+
+                if let modelFetchMessage {
+                    Text(modelFetchMessage)
+                        .font(.system(size: 10.5))
+                        .foregroundColor(modelFetchMessage.contains("失败") || modelFetchMessage.contains("未配置") ? AppTheme.destructive : AppTheme.success)
+                        .lineLimit(2)
+                }
+
+                if !fetchedModels.isEmpty {
+                    VStack(alignment: .leading, spacing: 5) {
+                        HStack(spacing: 6) {
+                            Image(systemName: "magnifyingglass")
+                                .font(.system(size: 10.5))
+                                .foregroundColor(palette.textSecondary)
+                            TextField("筛选已拉取模型 (\(fetchedModels.count))...", text: $modelFilterText)
+                                .textInputAutocapitalization(.never)
+                                .autocorrectionDisabled(true)
+                                .font(.system(size: 11))
+                                .foregroundColor(palette.textPrimary)
+                        }
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 4)
+                        .background(palette.canvasBg)
+                        .cornerRadius(5)
+                        .overlay(RoundedRectangle(cornerRadius: 5).stroke(palette.border, lineWidth: 0.8))
+
+                        let filtered = filteredFetchedModels
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 5) {
+                                ForEach(filtered.prefix(24), id: \.self) { mId in
+                                    let isChosen = (config.model == mId)
+                                    Button(mId) {
+                                        config.model = mId
+                                    }
+                                    .font(.system(size: 10.5, weight: isChosen ? .semibold : .medium))
+                                    .foregroundColor(isChosen ? palette.activeFg : palette.textPrimary)
+                                    .padding(.horizontal, 7)
+                                    .padding(.vertical, 4)
+                                    .background(isChosen ? palette.activeBg : palette.muted)
+                                    .cornerRadius(4)
+                                    .overlay(RoundedRectangle(cornerRadius: 4).stroke(isChosen ? Color.clear : palette.border, lineWidth: 0.8))
+                                    .buttonStyle(.plain)
+                                }
+                            }
+                        }
+                    }
+                    .padding(7)
+                    .background(palette.muted.opacity(0.45))
+                    .cornerRadius(AppTheme.innerRadius)
+                    .accessibilityElement(children: .contain)
+                    .accessibilityIdentifier("fetched_models_tray")
+                }
+            }
 
             VStack(alignment: .leading, spacing: 4) {
                 Text("API Key（Keychain 隔离加密存储）")
@@ -307,7 +456,7 @@ public struct AIConfigEditorView: View {
                     .foregroundColor(palette.textSecondary)
                 HStack(spacing: 6) {
                     SecureField(
-                        keySavedForCurrentProvider ? "已保存（留空沿用）" : "sk-... / AIza...",
+                        keySavedForCurrentProvider ? "已保存（留空沿用）" : config.apiProvider.apiKeyPlaceholder,
                         text: $apiKeyDraft
                     )
                     .textInputAutocapitalization(.never)
@@ -442,17 +591,71 @@ public struct AIConfigEditorView: View {
             .overlay(RoundedRectangle(cornerRadius: AppTheme.innerRadius).stroke(isError ? AppTheme.lockedBorder : palette.border, lineWidth: 1))
     }
 
+    private var filteredFetchedModels: [String] {
+        let q = modelFilterText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if q.isEmpty { return fetchedModels }
+        return fetchedModels.filter { $0.lowercased().contains(q) }
+    }
+
+    private func combinedQuickModels(for provider: AIAPIProvider) -> [String] {
+        var out: [String] = []
+        var seen = Set<String>()
+        for m in provider.suggestedModels + config.customModels(for: provider) {
+            if seen.insert(m).inserted {
+                out.append(m)
+            }
+        }
+        return out
+    }
+
+    private func seedFetchedModelsForUITestIfNeeded() {
+        guard ProcessInfo.processInfo.arguments.contains("-UITestV18SeedDemo"),
+              config.apiProvider == .deepseek,
+              fetchedModels.isEmpty else {
+            return
+        }
+        fetchedModels = ["deepseek-chat", "deepseek-reasoner", "deepseek-v4-preview"]
+        modelFetchMessage = "在线拉取到 3 个可用模型（UI 演练离线样本），点击即可切换或上方手填新模型"
+    }
+
+    private func fetchLatestModels() {
+        config.save()
+        let draft = apiKeyDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+        let activeKey = draft.isEmpty ? (keychain.loadKey(for: config.apiProvider) ?? "") : draft
+        guard !activeKey.isEmpty else {
+            modelFetchMessage = "未配置 \(config.apiProvider.label) API Key，请先输入后再拉取模型（仍可直接手填模型名）"
+            return
+        }
+        if !draft.isEmpty {
+            try? keychain.saveKey(draft, for: config.apiProvider)
+            apiKeyDraft = ""
+            keySavedForCurrentProvider = keychain.hasKey(for: config.apiProvider)
+        }
+
+        isFetchingModels = true
+        modelFetchMessage = nil
+        let cfgSnapshot = config
+        Task { @MainActor in
+            do {
+                let models = try await service.fetchAvailableModels(config: cfgSnapshot, apiKey: activeKey)
+                fetchedModels = models
+                modelFilterText = ""
+                modelFetchMessage = "已在线拉取到 \(models.count) 个可用模型，点击胶囊即可填入"
+            } catch {
+                modelFetchMessage = "拉取模型失败：\(error.localizedDescription)（仍可上方自由手填模型）"
+            }
+            isFetchingModels = false
+        }
+    }
+
     private func switchProvider(to provider: AIAPIProvider) {
-        let oldProvider = config.apiProvider
-        config.apiProvider = provider
-        if config.baseURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || config.baseURL == oldProvider.defaultBaseURL {
-            config.baseURL = provider.defaultBaseURL
-        }
-        if config.model.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || config.model == oldProvider.defaultModel {
-            config.model = provider.defaultModel
-        }
+        config.switchProvider(to: provider)
+        config.save()
         apiKeyDraft = ""
         keySavedForCurrentProvider = keychain.hasKey(for: provider)
+        fetchedModels = []
+        modelFilterText = ""
+        modelFetchMessage = nil
         feedback = nil
     }
 
