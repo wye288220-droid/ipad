@@ -8,6 +8,7 @@ private struct CleanRedoPKCanvasView: UIViewRepresentable {
     let toolSlot: PenSlot
     let boldColorHex: String
     let appearanceTheme: AppAppearanceTheme
+    let nibStyle: PenNibStyle
     let drawingEpoch: Int
     @Binding var shouldClear: Bool
 
@@ -25,7 +26,7 @@ private struct CleanRedoPKCanvasView: UIViewRepresentable {
         InfiniteExamCanvasView.configurePKCanvasAppearance(canvas)
         canvas.tool = resolveTool()
         context.coordinator.lastEpoch = drawingEpoch
-        context.coordinator.lastToolSig = "\(toolSlot.rawValue)_\(boldColorHex)_\(appearanceTheme.rawValue)"
+        context.coordinator.lastToolSig = "\(toolSlot.rawValue)_\(boldColorHex)_\(appearanceTheme.rawValue)_\(nibStyle.rawValue)"
         return canvas
     }
 
@@ -37,7 +38,7 @@ private struct CleanRedoPKCanvasView: UIViewRepresentable {
                 DispatchQueue.main.async { shouldClear = false }
             }
         }
-        let sig = "\(toolSlot.rawValue)_\(boldColorHex)_\(appearanceTheme.rawValue)"
+        let sig = "\(toolSlot.rawValue)_\(boldColorHex)_\(appearanceTheme.rawValue)_\(nibStyle.rawValue)"
         if context.coordinator.lastToolSig != sig {
             uiView.tool = resolveTool()
             context.coordinator.lastToolSig = sig
@@ -47,9 +48,9 @@ private struct CleanRedoPKCanvasView: UIViewRepresentable {
     private func resolveTool() -> PKTool {
         switch toolSlot {
         case .fine:
-            return InfiniteExamCanvasView.makeInkingTool(slot: .fine, palette: AppTheme.palette(for: appearanceTheme))
+            return InfiniteExamCanvasView.makeInkingTool(slot: .fine, palette: AppTheme.palette(for: appearanceTheme), nibStyle: nibStyle)
         case .bold:
-            return InfiniteExamCanvasView.makeInkingTool(slot: .bold, boldColorHex: boldColorHex, palette: AppTheme.palette(for: appearanceTheme))
+            return InfiniteExamCanvasView.makeInkingTool(slot: .bold, boldColorHex: boldColorHex, palette: AppTheme.palette(for: appearanceTheme), nibStyle: nibStyle)
         case .highlighter:
             return PKEraserTool(.vector)
         }
@@ -73,6 +74,7 @@ public struct MistakeRedoView: View {
     @State private var showPreviousHint: Bool = false
     @State private var toolSlot: PenSlot = .fine
     @State private var boldColorHex: String = CanvasConstants.boldPaletteHex[0]
+    @State private var nibStyle: PenNibStyle = PenNibStyle.loadSaved()
     @State private var drawingEpoch: Int = 0
     @State private var shouldClearCanvas: Bool = false
     @State private var completedCount: Int = 0
@@ -125,6 +127,7 @@ public struct MistakeRedoView: View {
         }
         .background(palette.canvasBg.ignoresSafeArea())
         .onAppear {
+            nibStyle = PenNibStyle.loadSaved()
             loadCroppedImageForCurrentItem()
         }
         .onChange(of: currentIndex) { _, _ in
@@ -303,6 +306,7 @@ public struct MistakeRedoView: View {
                     toolSlot: toolSlot,
                     boldColorHex: boldColorHex,
                     appearanceTheme: themeSettings.theme,
+                    nibStyle: nibStyle,
                     drawingEpoch: drawingEpoch,
                     shouldClear: $shouldClearCanvas
                 )
