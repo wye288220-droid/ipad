@@ -178,7 +178,7 @@ _QUESTION_HDR_RE = re.compile(r"(?:^|\r?\n)###\s*第\s*(\d+)\s*题(?:[^\r\n]*)\r
 _QID_RE = re.compile(r"\bqid\s+([A-Za-z0-9_-]+)")
 _SUB_TAG_RE = re.compile(r"<sub>(.*?)</sub>", re.IGNORECASE | re.DOTALL)
 _OPTION_LINE_RE = re.compile(
-    r"^\s*(?:[-*+]\s*)?(?:\*\*([A-Da-d])\*\*|([A-Da-d]))\s*[.．、:：)）]?\s*(.+?)\s*$"
+    r"^\s*(?:[-*+]\s*(?:\*\*([A-Da-d])\*\*|([A-Da-d]))\s*[.．、:：)）]?|\*\*([A-Da-d])\*\*\s*[.．、:：)）]?|([A-Da-d])\s*[.．:：)）])\s*(.+?)\s*$"
 )
 _ANSWER_LINE_RE = re.compile(r"\*\*答案\*\*\s*[：:]\s*([A-Da-d]+)")
 _EXPLANATION_HDR_RE = re.compile(r"\*\*官方解析\*\*\s*(?:[：:]\s*)?")
@@ -432,8 +432,8 @@ def parse_markdown_paper(md_path: Path, root_dir: Path) -> list[dict[str, Any]]:
                 opt_m = _OPTION_LINE_RE.match(ln)
                 if opt_m:
                     in_options = True
-                    letter = (opt_m.group(1) or opt_m.group(2) or "").upper()
-                    opt_val = _CHECKMARK_SUFFIX_RE.sub("", opt_m.group(3)).strip()
+                    letter = (opt_m.group(1) or opt_m.group(2) or opt_m.group(3) or opt_m.group(4) or "").upper()
+                    opt_val = _CHECKMARK_SUFFIX_RE.sub("", opt_m.group(5)).strip()
                     opt_val = _clean_html_text(opt_val, strip_images=True)
                     if letter:
                         options[letter] = opt_val
@@ -478,6 +478,7 @@ class XingceQuestionBank:
         self,
         root_dir: str | Path | None = None,
         cache_path: str | Path | None = None,
+        scan_ttl_sec: float = 15.0,
     ) -> None:
         raw_dir = str(root_dir).strip() if root_dir is not None else os.environ.get("EXAMPAD_QUESTION_BANK_DIR", "").strip()
         self.root_dir: Path | None = Path(raw_dir) if raw_dir else None
@@ -490,6 +491,8 @@ class XingceQuestionBank:
         self._questions: list[dict[str, Any]] = []
         self._paper_count: int = 0
         self._loaded_fingerprint: str = ""
+        self._scan_ttl_sec: float = max(0.0, float(scan_ttl_sec))
+        self._last_scan_mono: float = 0.0
         self._ensure_loaded()
 
     @property
@@ -522,17 +525,28 @@ class XingceQuestionBank:
                 continue
         return f"{self.root_dir.resolve()}|{len(md_files)}|{max_mtime}"
 
-    def _ensure_loaded(self) -> None:
+    def _ensure_loaded(self, force: bool = False) -> None:
         with self._lock:
             if not self.root_dir or not self.root_dir.is_dir():
                 self._questions = []
                 self._paper_count = 0
                 self._loaded_fingerprint = ""
+                self._last_scan_mono = 0.0
+                return
+
+            now_mono = time.monotonic()
+            if (
+                not force
+                and self._loaded_fingerprint
+                and self._scan_ttl_sec > 0
+                and (now_mono - self._last_scan_mono) < self._scan_ttl_sec
+            ):
                 return
 
             md_files = self._iter_markdown_files()
             fp = self._compute_fingerprint(md_files)
             if fp and fp == self._loaded_fingerprint:
+                self._last_scan_mono = now_mono
                 return
 
             # Try persistent cache first
@@ -548,6 +562,7 @@ class XingceQuestionBank:
                         self._questions = cached["questions"]
                         self._paper_count = int(cached.get("paper_count") or len(md_files))
                         self._loaded_fingerprint = fp
+                        self._last_scan_mono = now_mono
                         return
                 except (OSError, UnicodeDecodeError, json.JSONDecodeError, TypeError, ValueError):
                     pass
@@ -562,6 +577,7 @@ class XingceQuestionBank:
             self._questions = questions
             self._paper_count = len(md_files)
             self._loaded_fingerprint = fp
+            self._last_scan_mono = now_mono
 
             if fp:
                 self._write_cache_unlocked(fp, len(md_files), questions)
