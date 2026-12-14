@@ -327,17 +327,36 @@ public struct AIHubHomeView: View {
             }
 
             if !typeMasteryStore.records.isEmpty {
-                ViewThatFits(in: .horizontal) {
-                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(minimum: 180), spacing: 8), count: 3), spacing: 8) {
-                        ForEach(typeMasteryStore.records.prefix(6)) { rec in
-                            typeMasteryCardTile(rec)
+                let displayRecords = Array(typeMasteryStore.records.prefix(6))
+                if displayRecords.count <= 3 {
+                    ViewThatFits(in: .horizontal) {
+                        HStack(alignment: .top, spacing: 8) {
+                            ForEach(displayRecords) { rec in
+                                typeMasteryCardTile(rec)
+                                    .frame(maxWidth: .infinity)
+                            }
+                        }
+                        .frame(minWidth: 620)
+
+                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 220), spacing: 8)], spacing: 8) {
+                            ForEach(displayRecords) { rec in
+                                typeMasteryCardTile(rec)
+                            }
                         }
                     }
-                    .frame(minWidth: 680)
+                } else {
+                    ViewThatFits(in: .horizontal) {
+                        LazyVGrid(columns: Array(repeating: GridItem(.flexible(minimum: 180), spacing: 8), count: 3), spacing: 8) {
+                            ForEach(displayRecords) { rec in
+                                typeMasteryCardTile(rec)
+                            }
+                        }
+                        .frame(minWidth: 680)
 
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 220), spacing: 8)], spacing: 8) {
-                        ForEach(typeMasteryStore.records.prefix(6)) { rec in
-                            typeMasteryCardTile(rec)
+                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 220), spacing: 8)], spacing: 8) {
+                            ForEach(displayRecords) { rec in
+                                typeMasteryCardTile(rec)
+                            }
                         }
                     }
                 }
