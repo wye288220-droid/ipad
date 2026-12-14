@@ -41,8 +41,9 @@ public enum CLIBackendPreset: String, CaseIterable, Codable, Identifiable, Senda
     public var label: String { rawValue }
 }
 
-/// API 直连支持的两大原生协议族
+/// API 直连支持的三大原生/官方协议族（DeepSeek 官方 / OpenAI 通用兼容 / Gemini 原生）
 public enum AIAPIProvider: String, CaseIterable, Codable, Identifiable, Sendable {
+    case deepseek
     case openAICompatible
     case geminiNative
 
@@ -50,6 +51,7 @@ public enum AIAPIProvider: String, CaseIterable, Codable, Identifiable, Sendable
 
     public var label: String {
         switch self {
+        case .deepseek: return "DeepSeek"
         case .openAICompatible: return "OpenAI 兼容"
         case .geminiNative: return "Gemini 原生"
         }
@@ -57,6 +59,7 @@ public enum AIAPIProvider: String, CaseIterable, Codable, Identifiable, Sendable
 
     public var defaultBaseURL: String {
         switch self {
+        case .deepseek: return "https://api.deepseek.com/v1"
         case .openAICompatible: return "https://api.openai.com/v1"
         case .geminiNative: return "https://generativelanguage.googleapis.com/v1beta"
         }
@@ -64,10 +67,34 @@ public enum AIAPIProvider: String, CaseIterable, Codable, Identifiable, Sendable
 
     public var defaultModel: String {
         switch self {
+        case .deepseek: return "deepseek-chat"
         case .openAICompatible: return "gpt-4o"
         case .geminiNative: return "gemini-2.5-flash"
         }
     }
+
+    public var suggestedModels: [String] {
+        switch self {
+        case .deepseek: return ["deepseek-chat", "deepseek-reasoner"]
+        case .openAICompatible: return ["gpt-4o", "gpt-4.1", "o4-mini"]
+        case .geminiNative: return ["gemini-2.5-flash", "gemini-2.5-pro"]
+        }
+    }
+
+    public var apiKeyPlaceholder: String {
+        switch self {
+        case .deepseek: return "sk-deepseek-..."
+        case .openAICompatible: return "sk-..."
+        case .geminiNative: return "AIza..."
+        }
+    }
+
+    public static let openAICompatibleQuickPresets: [(name: String, baseURL: String)] = [
+        ("OpenAI", "https://api.openai.com/v1"),
+        ("OpenRouter", "https://openrouter.ai/api/v1"),
+        ("硅基流动", "https://api.siliconflow.cn/v1"),
+        ("通义千问", "https://dashscope.aliyuncs.com/compatible-mode/v1")
+    ]
 }
 
 /// 非敏感配置（仅存 UserDefaults，严禁包含任何 API Key 或网关口令）
@@ -79,10 +106,27 @@ public struct AIReviewConfig: Codable, Equatable, Sendable {
     public var gatewayURL: String
     public var cliBackend: CLIBackendPreset
     public var pauseThresholdSec: Int
+    public var providerBaseURLs: [String: String]
+    public var providerModels: [String: String]
+    public var recentCustomModels: [String: [String]]
 
     public static let storageKey = "exam_pad_ai_review_config_v1"
     public static let defaultGatewayURL = "http://192.168.0.2:8788"
     public static let allowedPauseThresholds: [Int] = [15, 30, 45, 60]
+    public static let maxCustomModelsPerProvider = 6
+
+    enum CodingKeys: String, CodingKey {
+        case preferredMode
+        case apiProvider
+        case baseURL
+        case model
+        case gatewayURL
+        case cliBackend
+        case pauseThresholdSec
+        case providerBaseURLs
+        case providerModels
+        case recentCustomModels
+    }
 
     public init(
         preferredMode: AIReviewMode = .cliGateway,
@@ -91,21 +135,42 @@ public struct AIReviewConfig: Codable, Equatable, Sendable {
         model: String? = nil,
         gatewayURL: String? = nil,
         cliBackend: CLIBackendPreset = .codex,
-        pauseThresholdSec: Int = 30
+        pauseThresholdSec: Int = 30,
+        providerBaseURLs: [String: String] = [:],
+        providerModels: [String: String] = [:],
+        recentCustomModels: [String: [String]] = [:]
     ) {
         self.preferredMode = preferredMode
         self.apiProvider = apiProvider
-        self.baseURL = (baseURL?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false)
+        let resolvedBase = (baseURL?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false)
             ? baseURL!.trimmingCharacters(in: .whitespacesAndNewlines)
-            : apiProvider.defaultBaseURL
-        self.model = (model?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false)
+            : (providerBaseURLs[apiProvider.rawValue]?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
+                ? providerBaseURLs[apiProvider.rawValue]!.trimmingCharacters(in: .whitespacesAndNewlines)
+                : apiProvider.defaultBaseURL)
+        let resolvedModel = (model?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false)
             ? model!.trimmingCharacters(in: .whitespacesAndNewlines)
-            : apiProvider.defaultModel
+            : (providerModels[apiProvider.rawValue]?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
+                ? providerModels[apiProvider.rawValue]!.trimmingCharacters(in: .whitespacesAndNewlines)
+                : apiProvider.defaultModel)
+        self.baseURL = resolvedBase
+        self.model = resolvedModel
         self.gatewayURL = (gatewayURL?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false)
             ? gatewayURL!.trimmingCharacters(in: .whitespacesAndNewlines)
             : Self.defaultGatewayURL
         self.cliBackend = cliBackend
         self.pauseThresholdSec = Self.allowedPauseThresholds.contains(pauseThresholdSec) ? pauseThresholdSec : 30
+
+        var baseMap = providerBaseURLs
+        if !resolvedBase.isEmpty {
+            baseMap[apiProvider.rawValue] = resolvedBase
+        }
+        var modelMap = providerModels
+        if !resolvedModel.isEmpty {
+            modelMap[apiProvider.rawValue] = resolvedModel
+        }
+        self.providerBaseURLs = baseMap
+        self.providerModels = modelMap
+        self.recentCustomModels = recentCustomModels
     }
 
     public init(from decoder: Decoder) throws {
@@ -117,6 +182,9 @@ public struct AIReviewConfig: Codable, Equatable, Sendable {
         let gatewayURL = try c.decodeIfPresent(String.self, forKey: .gatewayURL)
         let backend = try c.decodeIfPresent(CLIBackendPreset.self, forKey: .cliBackend) ?? .codex
         let threshold = try c.decodeIfPresent(Int.self, forKey: .pauseThresholdSec) ?? 30
+        let baseMap = try c.decodeIfPresent([String: String].self, forKey: .providerBaseURLs) ?? [:]
+        let modelMap = try c.decodeIfPresent([String: String].self, forKey: .providerModels) ?? [:]
+        let customMap = try c.decodeIfPresent([String: [String]].self, forKey: .recentCustomModels) ?? [:]
         self.init(
             preferredMode: mode,
             apiProvider: provider,
@@ -124,8 +192,48 @@ public struct AIReviewConfig: Codable, Equatable, Sendable {
             model: model,
             gatewayURL: gatewayURL,
             cliBackend: backend,
-            pauseThresholdSec: threshold
+            pauseThresholdSec: threshold,
+            providerBaseURLs: baseMap,
+            providerModels: modelMap,
+            recentCustomModels: customMap
         )
+    }
+
+    public mutating func syncActiveProviderMaps() {
+        let cleanBase = baseURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !cleanBase.isEmpty {
+            providerBaseURLs[apiProvider.rawValue] = cleanBase
+        }
+        let cleanModel = model.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !cleanModel.isEmpty {
+            providerModels[apiProvider.rawValue] = cleanModel
+            rememberCustomModel(cleanModel, for: apiProvider)
+        }
+    }
+
+    public mutating func rememberCustomModel(_ modelName: String, for provider: AIAPIProvider) {
+        let clean = modelName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !clean.isEmpty, !provider.suggestedModels.contains(clean) else { return }
+        var list = recentCustomModels[provider.rawValue] ?? []
+        list.removeAll { $0 == clean }
+        list.insert(clean, at: 0)
+        if list.count > Self.maxCustomModelsPerProvider {
+            list = Array(list.prefix(Self.maxCustomModelsPerProvider))
+        }
+        recentCustomModels[provider.rawValue] = list
+    }
+
+    public mutating func switchProvider(to nextProvider: AIAPIProvider) {
+        syncActiveProviderMaps()
+        apiProvider = nextProvider
+        let savedBase = providerBaseURLs[nextProvider.rawValue]?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        baseURL = savedBase.isEmpty ? nextProvider.defaultBaseURL : savedBase
+        let savedModel = providerModels[nextProvider.rawValue]?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        model = savedModel.isEmpty ? nextProvider.defaultModel : savedModel
+    }
+
+    public func customModels(for provider: AIAPIProvider) -> [String] {
+        recentCustomModels[provider.rawValue] ?? []
     }
 
     public static func loadSaved(defaults: UserDefaults = .standard) -> AIReviewConfig {
@@ -137,7 +245,9 @@ public struct AIReviewConfig: Codable, Equatable, Sendable {
     }
 
     public func save(to defaults: UserDefaults = .standard) {
-        if let data = try? JSONEncoder().encode(self) {
+        var snapshot = self
+        snapshot.syncActiveProviderMaps()
+        if let data = try? JSONEncoder().encode(snapshot) {
             defaults.set(data, forKey: Self.storageKey)
         }
     }
@@ -179,8 +289,13 @@ public struct KeychainHelper: APIKeyStore, Sendable {
         self.service = service
     }
 
-    private func accountName(for provider: AIAPIProvider) -> String {
-        "provider.\(provider.rawValue)"
+    public func accountName(for provider: AIAPIProvider) -> String {
+        switch provider {
+        case .deepseek:
+            return "ai_api_key_deepseek"
+        case .openAICompatible, .geminiNative:
+            return "provider.\(provider.rawValue)"
+        }
     }
 
     public func saveKey(_ key: String, for provider: AIAPIProvider) throws {
@@ -395,6 +510,15 @@ public final class AIReviewService: Sendable {
         )
     }
 
+    public static func isReasoningModel(_ model: String) -> Bool {
+        let m = model.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if m.contains("reasoner") { return true }
+        let leaf = m.split(separator: "/").last.map(String.init) ?? m
+        return leaf == "o1" || leaf.hasPrefix("o1-")
+            || leaf == "o3" || leaf.hasPrefix("o3-")
+            || leaf == "o4" || leaf.hasPrefix("o4-")
+    }
+
     public func buildMultiturnAPIRequest(
         config: AIReviewConfig,
         apiKey: String,
@@ -420,14 +544,17 @@ public final class AIReviewService: Sendable {
         let bodyDict: [String: Any]
 
         switch config.apiProvider {
-        case .openAICompatible:
+        case .deepseek, .openAICompatible:
             endpointString = cleanBase.hasSuffix("/chat/completions") ? cleanBase : "\(cleanBase)/chat/completions"
             let apiMessages = Self.formatOpenAIMessages(messages: messages, jpegImages: firstUserJpegImages)
-            bodyDict = [
+            var dict: [String: Any] = [
                 "model": cleanModel,
-                "messages": apiMessages,
-                "temperature": 0.2
+                "messages": apiMessages
             ]
+            if !Self.isReasoningModel(cleanModel) {
+                dict["temperature"] = 0.2
+            }
+            bodyDict = dict
 
         case .geminiNative:
             // Gemini 原生：密钥严格放在 x-goog-api-key 请求头，绝不拼入 URL
@@ -489,13 +616,118 @@ public final class AIReviewService: Sendable {
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         switch config.apiProvider {
-        case .openAICompatible:
+        case .deepseek, .openAICompatible:
             request.setValue("Bearer \(cleanKey)", forHTTPHeaderField: "Authorization")
         case .geminiNative:
             request.setValue(cleanKey, forHTTPHeaderField: "x-goog-api-key")
         }
         request.httpBody = try JSONSerialization.data(withJSONObject: bodyDict, options: [])
         return request
+    }
+
+    public func buildListModelsRequest(
+        config: AIReviewConfig,
+        apiKey: String,
+        timeoutSec: TimeInterval = 20
+    ) throws -> URLRequest {
+        let cleanKey = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleanKey.isEmpty else {
+            throw AIReviewError.missingAPIKey
+        }
+        let cleanBase = config.baseURL.trimmingCharacters(in: .whitespacesAndNewlines).trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        guard !cleanBase.isEmpty else {
+            throw AIReviewError.invalidEndpointURL(config.baseURL)
+        }
+
+        let endpointString: String
+        switch config.apiProvider {
+        case .deepseek, .openAICompatible:
+            let rootBase: String
+            if cleanBase.hasSuffix("/chat/completions") {
+                rootBase = String(cleanBase.dropLast("/chat/completions".count))
+            } else {
+                rootBase = cleanBase
+            }
+            endpointString = rootBase.hasSuffix("/models") ? rootBase : "\(rootBase)/models"
+
+        case .geminiNative:
+            let rootBase: String
+            if cleanBase.hasSuffix(":generateContent"), let modelsRange = cleanBase.range(of: "/models/") {
+                rootBase = String(cleanBase[..<modelsRange.lowerBound])
+            } else {
+                rootBase = cleanBase
+            }
+            endpointString = rootBase.hasSuffix("/models") ? rootBase : "\(rootBase)/models"
+        }
+
+        guard let url = URL(string: endpointString),
+              let scheme = url.scheme?.lowercased(),
+              scheme == "https" || scheme == "http" else {
+            throw AIReviewError.invalidEndpointURL(endpointString)
+        }
+
+        var request = URLRequest(url: url, timeoutInterval: timeoutSec)
+        request.httpMethod = "GET"
+        switch config.apiProvider {
+        case .deepseek, .openAICompatible:
+            request.setValue("Bearer \(cleanKey)", forHTTPHeaderField: "Authorization")
+        case .geminiNative:
+            request.setValue(cleanKey, forHTTPHeaderField: "x-goog-api-key")
+        }
+        return request
+    }
+
+    public static func parseAvailableModels(provider: AIAPIProvider, data: Data) throws -> [String] {
+        guard let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            throw AIReviewError.invalidResponse("模型列表响应不是有效 JSON")
+        }
+        var seen = Set<String>()
+        var results: [String] = []
+
+        switch provider {
+        case .deepseek, .openAICompatible:
+            guard let items = root["data"] as? [[String: Any]] else {
+                throw AIReviewError.invalidResponse("模型列表响应中缺少 data 数组")
+            }
+            for item in items {
+                if let rawId = item["id"] as? String {
+                    let cleanId = rawId.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !cleanId.isEmpty && seen.insert(cleanId).inserted {
+                        results.append(cleanId)
+                    }
+                }
+            }
+
+        case .geminiNative:
+            guard let items = root["models"] as? [[String: Any]] else {
+                throw AIReviewError.invalidResponse("Gemini 模型列表响应中缺少 models 数组")
+            }
+            var preferred: [String] = []
+            var fallback: [String] = []
+            var prefSeen = Set<String>()
+            for item in items {
+                guard let rawName = item["name"] as? String else { continue }
+                let trimmed = rawName.trimmingCharacters(in: .whitespacesAndNewlines)
+                let cleanName = trimmed.hasPrefix("models/") ? String(trimmed.dropFirst("models/".count)) : trimmed
+                guard !cleanName.isEmpty else { continue }
+                if seen.insert(cleanName).inserted {
+                    fallback.append(cleanName)
+                }
+                if let methods = item["supportedGenerationMethods"] as? [String] {
+                    if methods.contains("generateContent"), prefSeen.insert(cleanName).inserted {
+                        preferred.append(cleanName)
+                    }
+                } else if prefSeen.insert(cleanName).inserted {
+                    preferred.append(cleanName)
+                }
+            }
+            results = preferred.isEmpty ? fallback : preferred
+        }
+
+        guard !results.isEmpty else {
+            throw AIReviewError.invalidResponse("未从接口返回中解析到可用模型")
+        }
+        return results.sorted()
     }
 
     // MARK: - CLI 订阅网关构建
@@ -598,7 +830,7 @@ public final class AIReviewService: Sendable {
         }
 
         switch provider {
-        case .openAICompatible:
+        case .deepseek, .openAICompatible:
             if let choices = root["choices"] as? [[String: Any]],
                let first = choices.first,
                let message = first["message"] as? [String: Any] {
@@ -608,6 +840,10 @@ public final class AIReviewService: Sendable {
                 } else if let parts = message["content"] as? [[String: Any]] {
                     let joined = parts.compactMap { $0["text"] as? String }.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
                     if !joined.isEmpty { return joined }
+                }
+                if let reasoning = message["reasoning_content"] as? String {
+                    let trimmedReasoning = reasoning.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !trimmedReasoning.isEmpty { return trimmedReasoning }
                 }
             }
             throw AIReviewError.invalidResponse("OpenAI 响应中缺少 choices[0].message.content")
@@ -624,7 +860,7 @@ public final class AIReviewService: Sendable {
         }
     }
 
-    // MARK: - 执行方法（连通测试 / 单次复盘 / 多轮原位对话）
+    // MARK: - 执行方法（连通测试 / 拉取模型列表 / 单次复盘 / 多轮原位对话）
     public func testConnection(config: AIReviewConfig, apiKey: String? = nil) async throws -> String {
         let resolvedKey = apiKey ?? keyStore.loadKey(for: config.apiProvider) ?? ""
         return try await performAPIRequest(
@@ -634,6 +870,33 @@ public final class AIReviewService: Sendable {
             jpegImages: [],
             timeoutSec: 30
         )
+    }
+
+    public func fetchAvailableModels(config: AIReviewConfig, apiKey: String? = nil) async throws -> [String] {
+        let resolvedKey = apiKey ?? keyStore.loadKey(for: config.apiProvider) ?? ""
+        let data: Data
+        let http: HTTPURLResponse
+        do {
+            let req = try buildListModelsRequest(config: config, apiKey: resolvedKey, timeoutSec: 20)
+            (data, http) = try await transport.send(req)
+        } catch let err as AIReviewError {
+            throw sanitizeError(err, secret: resolvedKey)
+        } catch {
+            let masked = Self.redactSecrets(in: error.localizedDescription, secrets: [resolvedKey])
+            throw AIReviewError.invalidResponse(masked)
+        }
+
+        guard (200...299).contains(http.statusCode) else {
+            let rawText = Self.extractErrorDetail(from: data)
+            let masked = Self.redactSecrets(in: rawText, secrets: [resolvedKey])
+            throw AIReviewError.httpError(statusCode: http.statusCode, message: masked)
+        }
+
+        do {
+            return try Self.parseAvailableModels(provider: config.apiProvider, data: data)
+        } catch let err as AIReviewError {
+            throw sanitizeError(err, secret: resolvedKey)
+        }
     }
 
     public func testGatewayHealth(config: AIReviewConfig, token: String? = nil) async throws -> String {
@@ -764,15 +1027,29 @@ public final class AIReviewService: Sendable {
         }
     }
 
-    private func performAPIRequest(
+    private static func isMultimodalUnsupportedError(statusCode: Int, errorText: String) -> Bool {
+        guard statusCode == 400 || statusCode == 422 else { return false }
+        let low = errorText.lowercased()
+        let signals = [
+            "image_url",
+            "vision",
+            "multimodal",
+            "unknown variant",
+            "does not support image",
+            "content must be a string",
+            "expected a string",
+            "invalid_request_error"
+        ]
+        return signals.contains { low.contains($0) }
+    }
+
+    private func sendSingleAPIAttempt(
         config: AIReviewConfig,
         apiKey: String,
         messages: [[String: Any]],
         jpegImages: [Data],
         timeoutSec: TimeInterval
-    ) async throws -> String {
-        let data: Data
-        let http: HTTPURLResponse
+    ) async throws -> (statusCode: Int, data: Data) {
         do {
             let request = try buildMultiturnAPIRequest(
                 config: config,
@@ -781,25 +1058,65 @@ public final class AIReviewService: Sendable {
                 firstUserJpegImages: jpegImages,
                 timeoutSec: timeoutSec
             )
-            (data, http) = try await transport.send(request)
+            let (data, http) = try await transport.send(request)
+            return (http.statusCode, data)
         } catch let err as AIReviewError {
             throw sanitizeError(err, secret: apiKey)
         } catch {
             let masked = Self.redactSecrets(in: error.localizedDescription, secrets: [apiKey])
             throw AIReviewError.invalidResponse(masked)
         }
+    }
 
-        guard (200...299).contains(http.statusCode) else {
-            let rawText = Self.extractErrorDetail(from: data)
-            let masked = Self.redactSecrets(in: rawText, secrets: [apiKey])
-            throw AIReviewError.httpError(statusCode: http.statusCode, message: masked)
+    private func performAPIRequest(
+        config: AIReviewConfig,
+        apiKey: String,
+        messages: [[String: Any]],
+        jpegImages: [Data],
+        timeoutSec: TimeInterval
+    ) async throws -> String {
+        let firstAttempt = try await sendSingleAPIAttempt(
+            config: config,
+            apiKey: apiKey,
+            messages: messages,
+            jpegImages: jpegImages,
+            timeoutSec: timeoutSec
+        )
+
+        if (200...299).contains(firstAttempt.statusCode) {
+            do {
+                return try parseResponseText(provider: config.apiProvider, data: firstAttempt.data)
+            } catch let err as AIReviewError {
+                throw sanitizeError(err, secret: apiKey)
+            }
         }
 
-        do {
-            return try parseResponseText(provider: config.apiProvider, data: data)
-        } catch let err as AIReviewError {
-            throw sanitizeError(err, secret: apiKey)
+        let rawErrText = Self.extractErrorDetail(from: firstAttempt.data)
+        if !jpegImages.isEmpty,
+           (config.apiProvider == .deepseek || config.apiProvider == .openAICompatible),
+           Self.isMultimodalUnsupportedError(statusCode: firstAttempt.statusCode, errorText: rawErrText) {
+            let textOnlyAttempt = try await sendSingleAPIAttempt(
+                config: config,
+                apiKey: apiKey,
+                messages: messages,
+                jpegImages: [],
+                timeoutSec: timeoutSec
+            )
+            if (200...299).contains(textOnlyAttempt.statusCode) {
+                do {
+                    let parsed = try parseResponseText(provider: config.apiProvider, data: textOnlyAttempt.data)
+                    return "（提示：当前模型暂不支持直接看图，已自动按完整题面文本与作答轨迹完成分析）\n\n\(parsed)"
+                } catch let err as AIReviewError {
+                    throw sanitizeError(err, secret: apiKey)
+                }
+            }
+            let retryRawErr = Self.extractErrorDetail(from: textOnlyAttempt.data)
+            let masked = Self.redactSecrets(in: retryRawErr, secrets: [apiKey])
+            throw AIReviewError.httpError(statusCode: textOnlyAttempt.statusCode, message: masked)
         }
+
+        let masked = Self.redactSecrets(in: rawErrText, secrets: [apiKey])
+        throw AIReviewError.httpError(statusCode: firstAttempt.statusCode, message: masked)
     }
 
     private func performGatewayRequest(
