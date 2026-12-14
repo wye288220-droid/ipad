@@ -83,6 +83,9 @@ public struct InlineCanvasVoiceOverlay: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
         .padding(.trailing, 16)
         .padding(.bottom, 14)
+        .onDisappear {
+            speechRecognizer.stopListening()
+        }
     }
 
     private var floatingTriggerCapsule: some View {
