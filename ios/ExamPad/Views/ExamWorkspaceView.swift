@@ -27,6 +27,8 @@ public struct ExamWorkspaceView: View {
     @State private var activeTool: WorkspaceTool = .fine
     @State private var boldColorHex: String = CanvasConstants.boldPaletteHex[0]
     @State private var pencilOnly: Bool = PencilOnlySettings.isEnabled()
+    @State private var nibStyle: PenNibStyle = PenNibStyle.loadSaved()
+    @State private var showNibStylePicker: Bool = false
     @State private var viewport: CanvasViewport = CanvasViewport()
     @State var fitTrigger: Int = 0
     @State private var zoomAdjustTrigger: Int = 0
@@ -602,6 +604,7 @@ public struct ExamWorkspaceView: View {
                 boldColorHex: boldColorHex,
                 pencilOnly: pencilOnly,
                 appearanceTheme: themeSettings.theme,
+                nibStyle: nibStyle,
                 viewport: $viewport,
                 fitTrigger: fitTrigger,
                 zoomAdjustTrigger: zoomAdjustTrigger,
@@ -685,6 +688,23 @@ public struct ExamWorkspaceView: View {
                     onLaunchTypeRetest: { mod, qType in launchTypeRetestIntoMainCanvas(module: mod, questionType: qType) }
                 )
             }
+
+            if showNibStylePicker && !isAnySheetPresented {
+                Color.black.opacity(0.001)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .contentShape(Rectangle())
+                    .onTapGesture {
+                        withAnimation(.easeOut(duration: 0.16)) {
+                            showNibStylePicker = false
+                        }
+                    }
+
+                nibStyleQuickPickerBar
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+                    .padding(.horizontal, 16)
+                    .padding(.bottom, 10)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
         }
     }
 
@@ -708,9 +728,17 @@ public struct ExamWorkspaceView: View {
                     height: btnH,
                     fontSize: fontSize
                 ) {
-                    activeTool = .fine
                     Self.hapticGenerator.impactOccurred()
+                    if activeTool == .fine {
+                        withAnimation(.spring(response: 0.24, dampingFraction: 0.85)) {
+                            showNibStylePicker.toggle()
+                        }
+                    } else {
+                        activeTool = .fine
+                        showNibStylePicker = false
+                    }
                 }
+                .accessibilityIdentifier("dock_fine_pen_btn")
 
                 HStack(spacing: 6) {
                     dockButton(
@@ -723,9 +751,17 @@ public struct ExamWorkspaceView: View {
                         height: btnH,
                         fontSize: fontSize
                     ) {
-                        activeTool = .bold
                         Self.hapticGenerator.impactOccurred()
+                        if activeTool == .bold {
+                            withAnimation(.spring(response: 0.24, dampingFraction: 0.85)) {
+                                showNibStylePicker.toggle()
+                            }
+                        } else {
+                            activeTool = .bold
+                            showNibStylePicker = false
+                        }
                     }
+                    .accessibilityIdentifier("dock_bold_pen_btn")
 
                     HStack(spacing: 2) {
                         ForEach(Array(CanvasConstants.boldPaletteHex.enumerated()), id: \.offset) { idx, canonicalHex in
@@ -734,6 +770,7 @@ public struct ExamWorkspaceView: View {
                             Button {
                                 boldColorHex = canonicalHex
                                 activeTool = .bold
+                                showNibStylePicker = false
                                 Self.hapticGenerator.impactOccurred()
                             } label: {
                                 Circle()
@@ -774,6 +811,7 @@ public struct ExamWorkspaceView: View {
                     fontSize: fontSize
                 ) {
                     activeTool = .highlighter
+                    showNibStylePicker = false
                     Self.hapticGenerator.impactOccurred()
                 }
 
@@ -788,6 +826,7 @@ public struct ExamWorkspaceView: View {
                     fontSize: fontSize
                 ) {
                     activeTool = .eraser
+                    showNibStylePicker = false
                     Self.hapticGenerator.impactOccurred()
                 }
 
@@ -806,6 +845,7 @@ public struct ExamWorkspaceView: View {
                     height: btnH,
                     fontSize: fontSize
                 ) {
+                    showNibStylePicker = false
                     Self.hapticGenerator.impactOccurred()
                     let res = store.undo()
                     if res.isOK {
@@ -959,6 +999,36 @@ public struct ExamWorkspaceView: View {
                             .buttonStyle(.plain)
                         }
                     }
+                }
+
+                Divider()
+
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("笔锋手感（无笔锋 / 轻笔锋 / 钢笔锋）")
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .foregroundColor(palette.textSecondary)
+                    HStack(spacing: 6) {
+                        ForEach(PenNibStyle.allCases) { style in
+                            Button {
+                                nibStyle = style
+                                style.save()
+                                flashStatus("已切换笔锋：\(style.label)")
+                            } label: {
+                                Text(style.label)
+                                    .font(.system(size: 12, weight: nibStyle == style ? .semibold : .medium))
+                                    .frame(maxWidth: .infinity)
+                                    .padding(.vertical, 6)
+                                    .foregroundColor(nibStyle == style ? palette.activeFg : palette.textPrimary)
+                                    .background(nibStyle == style ? palette.activeBg : palette.muted)
+                                    .cornerRadius(AppTheme.innerRadius)
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityIdentifier("more_nib_\(style.rawValue)")
+                        }
+                    }
+                    Text(nibStyle.shortSubtitle)
+                        .font(.system(size: 10.5))
+                        .foregroundColor(palette.textSecondary)
                 }
 
                 Divider()
@@ -1239,6 +1309,7 @@ public struct ExamWorkspaceView: View {
         aiReviewConfig = AIReviewConfig.loadSaved()
         pencilOnly = PencilOnlySettings.isEnabled()
         seamlessMerge = SeamlessMergeSettings.isEnabled()
+        nibStyle = PenNibStyle.loadSaved()
         selectedModeDraft = store.mode
         tickClock()
 
@@ -1829,6 +1900,134 @@ public struct ExamWorkspaceView: View {
             memoryStore: memoryStore,
             latestQuestionId: store.activeQuestionId
         )
+    }
+
+    // MARK: - 笔锋手感快选浮条（底栏复点已选笔具弹出，0pt 影响底栏高度/宽度）
+    private var nibStyleQuickPickerBar: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 6) {
+                Image(systemName: "pencil.tip")
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundColor(palette.activeBg)
+                Text("笔锋手感选择（下一笔立即生效 · 随时切换实写对比）")
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundColor(palette.textPrimary)
+                Spacer()
+                Button {
+                    withAnimation(.easeOut(duration: 0.16)) {
+                        showNibStylePicker = false
+                    }
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 11, weight: .bold))
+                        .foregroundColor(palette.textSecondary)
+                        .frame(width: 22, height: 22)
+                }
+                .buttonStyle(.plain)
+            }
+
+            HStack(spacing: 8) {
+                ForEach(PenNibStyle.allCases) { style in
+                    let isSelected = (nibStyle == style)
+                    Button {
+                        nibStyle = style
+                        style.save()
+                        Self.hapticGenerator.impactOccurred()
+                        withAnimation(.easeOut(duration: 0.16)) {
+                            showNibStylePicker = false
+                        }
+                        flashStatus("已切换笔锋：\(style.label)（\(style.shortSubtitle)）")
+                    } label: {
+                        VStack(alignment: .leading, spacing: 5) {
+                            HStack(spacing: 4) {
+                                Text(style.label)
+                                    .font(.system(size: 12.5, weight: .bold))
+                                    .foregroundColor(isSelected ? palette.activeFg : palette.textPrimary)
+                                Spacer()
+                                if isSelected {
+                                    Image(systemName: "checkmark.circle.fill")
+                                        .font(.system(size: 12))
+                                        .foregroundColor(palette.activeFg)
+                                }
+                            }
+
+                            nibStrokeSampleView(for: style, foreground: isSelected ? palette.activeFg : palette.textPrimary)
+                                .frame(height: 16)
+
+                            Text(style.shortSubtitle)
+                                .font(.system(size: 10))
+                                .foregroundColor(isSelected ? palette.activeFg.opacity(0.88) : palette.textSecondary)
+                                .lineLimit(1)
+                        }
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 8)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(isSelected ? palette.activeBg : palette.muted)
+                        .cornerRadius(AppTheme.innerRadius)
+                        .overlay(
+                            RoundedRectangle(cornerRadius: AppTheme.innerRadius)
+                                .stroke(isSelected ? palette.activeBg : palette.border, lineWidth: 1)
+                        )
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("nib_quick_\(style.rawValue)")
+                }
+            }
+        }
+        .padding(11)
+        .frame(maxWidth: 520)
+        .background(palette.surface.opacity(0.98))
+        .cornerRadius(AppTheme.outerRadius)
+        .overlay(RoundedRectangle(cornerRadius: AppTheme.outerRadius).stroke(palette.border, lineWidth: 1.2))
+        .shadow(color: Color.black.opacity(0.16), radius: 12, x: 0, y: 4)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("nib_style_quick_picker")
+    }
+
+    @ViewBuilder
+    private func nibStrokeSampleView(for style: PenNibStyle, foreground: Color) -> some View {
+        Canvas { ctx, size in
+            let midY = size.height * 0.52
+            let w = size.width
+            switch style {
+            case .monoline:
+                var p = Path()
+                p.move(to: CGPoint(x: 4, y: midY + 2))
+                p.addCurve(
+                    to: CGPoint(x: w - 4, y: midY - 1),
+                    control1: CGPoint(x: w * 0.35, y: midY - 5),
+                    control2: CGPoint(x: w * 0.65, y: midY + 4)
+                )
+                ctx.stroke(p, with: .color(foreground), style: StrokeStyle(lineWidth: 2.5, lineCap: .round))
+            case .pen:
+                var top = Path()
+                top.move(to: CGPoint(x: 4, y: midY + 1.5))
+                top.addCurve(
+                    to: CGPoint(x: w - 4, y: midY - 1.5),
+                    control1: CGPoint(x: w * 0.35, y: midY - 6),
+                    control2: CGPoint(x: w * 0.68, y: midY + 3)
+                )
+                ctx.stroke(top, with: .color(foreground), style: StrokeStyle(lineWidth: 2.8, lineCap: .round))
+                ctx.fill(Path(ellipseIn: CGRect(x: 2.5, y: midY, width: 3, height: 3)), with: .color(foreground))
+                ctx.fill(Path(ellipseIn: CGRect(x: w - 5.5, y: midY - 3, width: 3, height: 3)), with: .color(foreground))
+            case .fountainPen:
+                var ribbon = Path()
+                ribbon.move(to: CGPoint(x: 4, y: midY + 2))
+                ribbon.addCurve(
+                    to: CGPoint(x: w - 4, y: midY - 2),
+                    control1: CGPoint(x: w * 0.32, y: midY - 8),
+                    control2: CGPoint(x: w * 0.68, y: midY + 2)
+                )
+                ribbon.addLine(to: CGPoint(x: w - 4, y: midY - 1.2))
+                ribbon.addCurve(
+                    to: CGPoint(x: 4, y: midY + 2.8),
+                    control1: CGPoint(x: w * 0.68, y: midY + 6.5),
+                    control2: CGPoint(x: w * 0.32, y: midY - 2.5)
+                )
+                ribbon.closeSubpath()
+                ctx.fill(ribbon, with: .color(foreground))
+            }
+        }
     }
 
     // UI 测试种子数据见 ExamWorkspaceView+V17.swift

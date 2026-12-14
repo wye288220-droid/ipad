@@ -9,12 +9,12 @@ final class ScreenCaptureTests: XCTestCase {
     @MainActor
     func testCaptureFourScreenshots() throws {
         let app = XCUIApplication()
-        app.launchArguments = ["-UITestV17SeedDemo"]
+        app.launchArguments = ["-UITestV18SeedDemo"]
         app.launch()
 
         XCUIDevice.shared.orientation = .landscapeLeft
 
-        // 1. 先点主界面 1「开始空白二刷」验证：直接重拼成含完整资料分析材料与表格的 PDF 进入主 ExamWorkspaceView 画布
+        // 1. 主界面 1「开始空白二刷」-> 重拼 PDF（含资料分析完整材料与选项）直入主画布（02_v18_rebuilt_pdf_redo_canvas.jpg）
         let redoBtn = app.buttons["start_blank_redo_btn"].firstMatch
         XCTAssertTrue(redoBtn.waitForExistence(timeout: 20), "主界面 1「开始空白二刷」按钮未出现")
         redoBtn.tap()
@@ -22,59 +22,66 @@ final class ScreenCaptureTests: XCTestCase {
         let backBtn = app.buttons["返回"].firstMatch
         XCTAssertTrue(backBtn.waitForExistence(timeout: 15), "二刷重拼后未进入主画布工作区")
         Thread.sleep(forTimeInterval: 1.2)
-        try captureAndSave(name: "02_v17_rebuilt_pdf_redo_canvas.jpg")
+        try captureAndSave(name: "02_v18_rebuilt_pdf_redo_canvas.jpg")
         backBtn.tap()
 
-        // 2. 打开内置样卷，展示画布内原位悬浮语音复盘与贴边题型级诊断浮卡（01_v17_canvas_inline_voice.jpg）
+        // 2. 打开内置样卷，复点已激活「细笔」弹出「笔锋手感」三选一快选浮条（01_v18_canvas_nib_picker.jpg）
         let openPaperBtn = app.buttons["open_paper_模拟行测样卷.pdf"].firstMatch
         XCTAssertTrue(openPaperBtn.waitForExistence(timeout: 12), "试卷卡片进入做题按钮未出现")
         openPaperBtn.tap()
 
-        let retestBtn = app.buttons["inline_type_retest_btn"].firstMatch
-        XCTAssertTrue(retestBtn.waitForExistence(timeout: 15), "画布内原位题型诊断浮卡或「同题型复测」按钮未出现")
-        Thread.sleep(forTimeInterval: 1.0)
-        try captureAndSave(name: "01_v17_canvas_inline_voice.jpg")
+        let finePenBtn = app.buttons["dock_fine_pen_btn"].firstMatch
+        XCTAssertTrue(finePenBtn.waitForExistence(timeout: 15), "做题页底栏细笔按钮未出现")
+        Thread.sleep(forTimeInterval: 0.6)
+        finePenBtn.tap()
 
-        // 3. 点击浮卡「同题型复测」生成同题型新卷直入主画布，随后打开判分成绩单展示「题型攻克闭环评估」（03_v17_type_retest_mastery.jpg）
-        retestBtn.tap()
-        let disappeared = NSPredicate(format: "exists == false")
-        expectation(for: disappeared, evaluatedWith: retestBtn, handler: nil)
-        waitForExpectations(timeout: 10)
-        Thread.sleep(forTimeInterval: 1.0)
+        let nibPicker = app.otherElements["nib_style_quick_picker"].firstMatch
+        XCTAssertTrue(nibPicker.waitForExistence(timeout: 8), "复点细笔未弹出「笔锋手感快选浮条」")
+        Thread.sleep(forTimeInterval: 0.8)
+        try captureAndSave(name: "01_v18_canvas_nib_picker.jpg")
+
+        // 选中「钢笔锋」验证点击生效并收起，随后点右上角「⋯ 更多」同时展示三主题 + 三档笔锋（03_v18_more_menu_nib_and_theme.jpg）
+        let fountainBtn = app.buttons["nib_quick_fountainPen"].firstMatch
+        XCTAssertTrue(fountainBtn.waitForExistence(timeout: 5), "笔锋快选浮条缺少钢笔锋选项")
+        fountainBtn.tap()
+        Thread.sleep(forTimeInterval: 0.5)
 
         let moreBtn = app.buttons["更多"].firstMatch
         XCTAssertTrue(moreBtn.waitForExistence(timeout: 10), "做题页右上角「更多」按钮未出现")
         moreBtn.tap()
 
-        let gradingMenuBtn = app.buttons["答案与自动判分"].firstMatch
-        XCTAssertTrue(gradingMenuBtn.waitForExistence(timeout: 8), "更多菜单中「答案与自动判分」未出现")
-        gradingMenuBtn.tap()
+        let moreNibBtn = app.buttons["more_nib_fountainPen"].firstMatch
+        XCTAssertTrue(moreNibBtn.waitForExistence(timeout: 8), "更多菜单中未出现「笔锋手感」三选一分段按钮")
+        Thread.sleep(forTimeInterval: 0.8)
+        try captureAndSave(name: "03_v18_more_menu_nib_and_theme.jpg")
 
-        let nextRetestBtn = app.buttons["next_round_type_retest_btn"].firstMatch
-        XCTAssertTrue(nextRetestBtn.waitForExistence(timeout: 12), "同题型复测「继续下一轮同题型新题复测」评估卡未出现")
-        Thread.sleep(forTimeInterval: 1.0)
-        try captureAndSave(name: "03_v17_type_retest_mastery.jpg")
-
-        let doneBtn = app.buttons["完成"].firstMatch
-        if doneBtn.waitForExistence(timeout: 4) {
-            doneBtn.tap()
+        // 收起「更多」弹窗并返回主界面
+        let dismissRegion = app.otherElements["PopoverDismissRegion"].firstMatch
+        if dismissRegion.exists {
+            dismissRegion.tap()
+        } else {
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.15, dy: 0.5)).tap()
         }
         let exitWorkspaceBtn = app.buttons["返回"].firstMatch
         XCTAssertTrue(exitWorkspaceBtn.waitForExistence(timeout: 8), "返回主界面按钮未出现")
         exitWorkspaceBtn.tap()
 
-        // 4. 切换主界面 3「模型与记忆」展示题型攻克进度（待攻克 / 复测中 / 已掌握）+ 真题库连接状态（04_v17_memory_type_mastery_hub.jpg）
+        // 4. 切换主界面 3「模型与记忆」展示 DeepSeek 激活 + 自由模型/拉取模型列表 + 铺满 3 卡 + 语音讨论记忆（04_v18_api_deepseek_model_discovery.jpg）
         let modelTabBtn = app.buttons["模型与记忆"].firstMatch
         XCTAssertTrue(modelTabBtn.waitForExistence(timeout: 10), "底部「模型与记忆」Tab 按钮未出现")
         modelTabBtn.tap()
 
         let masteryHubCard = app.otherElements["type_mastery_hub_card"].firstMatch
-        let probeBtn = app.buttons["探测本地 xingcezhenti 真题库"].firstMatch
-        XCTAssertTrue(masteryHubCard.waitForExistence(timeout: 10) || probeBtn.waitForExistence(timeout: 10), "主界面 3「题型攻克进度与真题库状态」卡片未出现")
-        let voiceMemorySec = app.otherElements["voice_discussions_memory_section"].firstMatch
-        XCTAssertTrue(voiceMemorySec.waitForExistence(timeout: 5), "主界面 3 语音讨论记忆条目未在首屏前置展示")
+        XCTAssertTrue(masteryHubCard.waitForExistence(timeout: 10), "主界面 3「题型攻克进度与真题库状态」卡片未出现")
+        let fetchBtn = app.buttons["fetch_models_btn"].firstMatch
+        XCTAssertTrue(fetchBtn.waitForExistence(timeout: 10), "API 直连「拉取模型」按钮未出现")
+        let fetchedTray = app.otherElements["fetched_models_tray"].firstMatch
+        XCTAssertTrue(fetchedTray.waitForExistence(timeout: 8), "在线拉取/快捷模型胶囊托盘未出现")
+        if !fetchedTray.isHittable {
+            app.scrollViews.firstMatch.swipeUp(velocity: .slow)
+        }
         Thread.sleep(forTimeInterval: 1.0)
-        try captureAndSave(name: "04_v17_memory_type_mastery_hub.jpg")
+        try captureAndSave(name: "04_v18_api_deepseek_model_discovery.jpg")
     }
 
     private func captureAndSave(name: String) throws {
