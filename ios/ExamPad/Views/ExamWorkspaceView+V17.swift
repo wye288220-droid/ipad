@@ -32,8 +32,12 @@ extension ExamWorkspaceView {
         inlineVoiceError = nil
         let pHash = store.paperHash ?? store.loadedPDF?.paperHash ?? "default_paper"
         let pTitle = store.paperTitle ?? store.loadedPDF?.paperTitle ?? "模拟行测样卷.pdf"
-        let activeQid = store.activeQuestionId
-        let qNum = AnswerKeyParser.questionNumber(from: activeQid) ?? 1
+        let transcript = inlineVoiceDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+        let parsedQNum = QuestionNumberParser.parseQuestionNumber(from: transcript)
+        let anchors = store.loadedPDF?.questionAnchors ?? []
+        let matchedAnchor = parsedQNum.flatMap { num in anchors.first(where: { $0.questionNumber == num }) }
+        let activeQid = matchedAnchor?.questionId ?? store.activeQuestionId
+        let qNum = matchedAnchor?.questionNumber ?? parsedQNum ?? AnswerKeyParser.questionNumber(from: activeQid) ?? 1
         let moduleTag = practiceMetadata.moduleByQid[activeQid]
             ?? GradingEngine.inferModuleTag(paperTitle: pTitle, questionNumber: qNum)
         let qTypeHint = practiceMetadata.questionTypesByQid[activeQid]
@@ -46,11 +50,16 @@ extension ExamWorkspaceView {
             layoutMap: store.layoutMap,
             strokeStyles: store.strokeStyles,
             questionIds: store.questionIds,
-            pauseThresholdSec: aiReviewConfig.pauseThresholdSec
+            pauseThresholdSec: aiReviewConfig.pauseThresholdSec,
+            questionAnchors: anchors
         )
         let slices = store.loadedPDF?.slices ?? []
-        let qRect = GradingEngine.resolveQuestionCanvasRect(questionNumber: qNum, strokeBox: nil, slices: slices)
+        let qRect = matchedAnchor?.canvasRect ?? GradingEngine.resolveQuestionCanvasRect(questionNumber: qNum, strokeBox: nil, slices: slices)
         let pRect = GradingEngine.resolvePassageCanvasRect(questionNumber: qNum, moduleTag: moduleTag, questionRect: qRect, slices: slices)
+        if let matchedAnchor {
+            focusCanvasRect = matchedAnchor.canvasRect
+            focusTrigger += 1
+        }
 
         let questionLabel = "第 \(qNum) 题 · \(moduleTag)"
         let thread = memoryStore.createOrFocusThread(
@@ -61,7 +70,6 @@ extension ExamWorkspaceView {
             initialMessage: nil
         )
 
-        let transcript = inlineVoiceDraft.trimmingCharacters(in: .whitespacesAndNewlines)
         let userText = transcript.isEmpty ? "请结合本题材料与蓝→红笔迹帮我做题型级诊断。" : "🎙 \(transcript)"
         let channelLabel = aiReviewConfig.preferredMode.shortLabel
         let modelLabel: String = {

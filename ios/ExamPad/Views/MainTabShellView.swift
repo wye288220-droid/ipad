@@ -41,6 +41,7 @@ public struct MainTabShellView: View {
     @State private var workspaceLaunchBanner: String? = nil
     @State private var workspaceInitialQuestionId: String? = nil
     @State private var workspaceOpenChatOnLaunch: Bool = false
+    @State private var workspaceShouldShowModeSheet: Bool = false
     @State private var workspacePracticeMetadata: ActivePracticeSessionMetadata = ActivePracticeSessionMetadata()
 
     public init(
@@ -83,10 +84,12 @@ public struct MainTabShellView: View {
                     launchBanner: workspaceLaunchBanner,
                     initialQuestionId: workspaceInitialQuestionId,
                     openChatOnLaunch: workspaceOpenChatOnLaunch,
+                    initialShowModeLaunchSheet: workspaceShouldShowModeSheet,
                     onConsumeLaunchOptions: {
                         workspaceLaunchBanner = nil
                         workspaceInitialQuestionId = nil
                         workspaceOpenChatOnLaunch = false
+                        workspaceShouldShowModeSheet = false
                     },
                     onExitWorkspace: {
                         withAnimation(.easeInOut(duration: 0.22)) {
@@ -149,9 +152,25 @@ public struct MainTabShellView: View {
                 typeMasteryStore: typeMasteryStore
             )
             consumePendingDeepLinkIfNeeded()
+            if ProcessInfo.processInfo.arguments.contains("-UITestV19DarkLaunchModal") {
+                themeSettings.theme = .dark
+                if let firstPaper = library.papers.first {
+                    openPaperInWorkspace(record: firstPaper, forceNewSession: true)
+                } else {
+                    openBuiltInMockPaperInWorkspace(forceNewSession: true)
+                }
+            }
         }
         .onChange(of: deepLinkState.pendingRoute) { _, _ in
             consumePendingDeepLinkIfNeeded()
+            if ProcessInfo.processInfo.arguments.contains("-UITestV19DarkLaunchModal") {
+                themeSettings.theme = .dark
+                if let firstPaper = library.papers.first {
+                    openPaperInWorkspace(record: firstPaper, forceNewSession: true)
+                } else {
+                    openBuiltInMockPaperInWorkspace(forceNewSession: true)
+                }
+            }
         }
     }
 
@@ -283,17 +302,24 @@ public struct MainTabShellView: View {
 
         workspacePracticeMetadata = ActivePracticeSessionMetadata(context: .regularPaper)
 
+        let matchingSessions = library.sessions
+            .filter { $0.paperHash == record.paperHash || $0.paperTitle == record.paperTitle }
+            .sorted { $0.updatedAt > $1.updatedAt }
+        let preferredSummary = matchingSessions.first(where: { $0.endTs == nil }) ?? matchingSessions.first(where: { $0.endTs != nil })
+
         if !forceNewSession,
-           let latestSummary = library.sessions
-            .filter({ $0.paperHash == record.paperHash || $0.paperTitle == record.paperTitle })
-            .sorted(by: { $0.updatedAt > $1.updatedAt })
-            .first(where: { $0.endTs == nil }),
-           let snap = library.loadSessionSnapshot(sessionId: latestSummary.sessionId) {
+           let targetSummary = preferredSummary,
+           let snap = library.loadSessionSnapshot(sessionId: targetSummary.sessionId) {
             try? store.persistence.saveSnapshot(snap)
             store.applySnapshot(snap, loadedPDF: loaded)
+            workspaceShouldShowModeSheet = false
+            if snap.session.endTs != nil {
+                workspaceLaunchBanner = "已恢复历史做题笔迹（只读复盘态 · 可开启左 PDF 右 AI 讲解或重开新轮）"
+            }
         } else {
             try? store.persistence.clearSnapshot()
-            store.startFreshPaperSession(mode: .strictExam, timeLimitMs: 120 * 60 * 1000, loaded: loaded)
+            store.startFreshPaperSession(mode: .practice, timeLimitMs: nil, loaded: loaded)
+            workspaceShouldShowModeSheet = true
         }
 
         withAnimation(.easeInOut(duration: 0.22)) {
@@ -301,7 +327,7 @@ public struct MainTabShellView: View {
         }
     }
 
-    private func openBuiltInMockPaperInWorkspace() {
+    private func openBuiltInMockPaperInWorkspace(forceNewSession: Bool = false) {
         let seamless = SeamlessMergeSettings.isEnabled()
         let data = MockExamPDFGenerator.generateMockPaperData()
         guard let loaded = PDFStripRenderer.loadPaper(
@@ -310,12 +336,13 @@ public struct MainTabShellView: View {
             seamless: seamless
         ) else { return }
         if let res = try? library.importPaper(pdfData: data, title: loaded.paperTitle, pageCount: loaded.slices.count) {
-            openPaperInWorkspace(record: res.record, forceNewSession: false)
+            openPaperInWorkspace(record: res.record, forceNewSession: forceNewSession)
             return
         }
         try? store.persistence.clearSnapshot()
         workspacePracticeMetadata = ActivePracticeSessionMetadata(context: .regularPaper)
-        store.startFreshPaperSession(mode: .strictExam, timeLimitMs: 120 * 60 * 1000, loaded: loaded)
+        store.startFreshPaperSession(mode: .practice, timeLimitMs: nil, loaded: loaded)
+        workspaceShouldShowModeSheet = true
         withAnimation(.easeInOut(duration: 0.22)) {
             isWorkspacePresented = true
         }
@@ -350,9 +377,10 @@ public struct MainTabShellView: View {
         }
 
         try? store.persistence.clearSnapshot()
-        workspaceLaunchBanner = "已无缝重拼 \(items.count) 题（含资料分析完整材料），直接在主画布钢笔演算并交卷判分"
+        workspaceLaunchBanner = "已无缝重拼 \(items.count) 题（含资料分析完整材料），直接在主画布演算并交卷复盘"
         workspaceInitialQuestionId = nil
         workspaceOpenChatOnLaunch = false
+        workspaceShouldShowModeSheet = false
         workspacePracticeMetadata = ActivePracticeSessionMetadata(
             context: .spacedRedo(itemIds: items.map(\.id), title: assembled.title),
             questionTypesByQid: assembled.questionTypesByQid,

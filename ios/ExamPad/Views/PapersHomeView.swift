@@ -189,7 +189,7 @@ public struct PapersHomeView: View {
                     .foregroundColor(palette.textPrimary)
 
                 Text(targetList.isEmpty
-                     ? "录入试卷答案并交卷自动判分后，可将错题一键加入 1/3/7 天遗忘曲线空白二刷或导出 A4 错题本 PDF。"
+                     ? "完成试卷作答并交卷复盘后，可将错题加入 1/3/7 天遗忘曲线空白二刷或导出 A4 错题本 PDF。"
                      : "分阶队列：+1天巩固 \(s0) 题 · +3天强化 \(s1) 题 · +7天验收 \(s2) 题（自动含资料分析完整材料重拼直入主画布）")
                     .font(.system(size: 11.5))
                     .foregroundColor(palette.textSecondary)
@@ -202,7 +202,7 @@ public struct PapersHomeView: View {
                 Button {
                     let items = due.isEmpty ? active : due
                     guard !items.isEmpty else {
-                        feedbackBanner = "当前暂无待二刷错题，先打开试卷交卷判分后即可加入计划。"
+                        feedbackBanner = "当前暂无待二刷错题，先打开试卷交卷复盘后即可加入计划。"
                         return
                     }
                     if let onLaunchSpacedRedo {
@@ -402,22 +402,6 @@ public struct PapersHomeView: View {
                 Spacer(minLength: 6)
 
                 HStack(spacing: 6) {
-                    let ansCount = answerKeyStore.answerCount(for: paper.paperHash)
-                    Button {
-                        selectedPaperForAnswerKey = paper
-                    } label: {
-                        Text(ansCount > 0 ? "已录 \(ansCount) 题答案" : "录入答案")
-                            .font(.system(size: 11, weight: .semibold))
-                            .foregroundColor(ansCount > 0 ? AppTheme.success : palette.textPrimary)
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 4)
-                            .background(ansCount > 0 ? AppTheme.success.opacity(0.12) : palette.muted)
-                            .cornerRadius(6)
-                            .overlay(RoundedRectangle(cornerRadius: 6).stroke(ansCount > 0 ? AppTheme.success.opacity(0.4) : palette.border, lineWidth: 1))
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityIdentifier("answer_key_btn_\(paper.paperTitle)")
-
                     Text(statusInfo.label)
                         .font(.system(size: 11, weight: .semibold))
                         .foregroundColor(statusInfo.fg)
@@ -454,9 +438,9 @@ public struct PapersHomeView: View {
                     onOpenPaper(paper, false)
                 } label: {
                     HStack(spacing: 5) {
-                        Image(systemName: latestSnap != nil && latestSnap?.session.endTs == nil ? "pencil.and.outline" : "play.fill")
+                        Image(systemName: latestSnap == nil ? "play.fill" : (latestSnap?.session.endTs == nil ? "pencil.and.outline" : "doc.text.magnifyingglass"))
                             .font(.system(size: 11.5))
-                        Text(latestSnap != nil && latestSnap?.session.endTs == nil ? "继续作答" : "进入做题")
+                        Text(latestSnap == nil ? "进入做题" : (latestSnap?.session.endTs == nil ? "继续作答" : "进入复盘"))
                             .font(.system(size: 12.5, weight: .semibold))
                     }
                     .foregroundColor(palette.activeFg)

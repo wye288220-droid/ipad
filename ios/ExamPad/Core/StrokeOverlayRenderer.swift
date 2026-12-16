@@ -17,7 +17,13 @@ public struct RenderedOverlayPage: Identifiable, Sendable {
 public enum StrokeOverlayRenderer {
     public static let maxPagesPerPack = 4
     public static let maxLongEdgePx: CGFloat = 1500.0
-    public static let jpegQuality: CGFloat = 0.82
+    public static let jpegQuality: CGFloat = 0.80
+
+    private struct PauseMarker {
+        let point: CGPoint
+        let durationSec: Int
+        let questionId: String?
+    }
 
     public static func renderOverlayPages(
         paper: LoadedPDFPaper?,
@@ -29,9 +35,62 @@ public enum StrokeOverlayRenderer {
         }
 
         let targetSlices = selectTargetSlices(paper: paper, summary: summary, maxPages: max(1, min(maxPagesPerPack, maxPages)))
+        return renderSlices(targetSlices, paper: paper, summary: summary, questionAnchors: paper.questionAnchors, includeTopHeaderBar: false)
+    }
+
+    /// 以浅白原 PDF 为底板渲染所有含有效笔迹、擦除或停顿的页面（不限 4 页），并叠加强对比度停顿秒数气泡与擦除热区
+    public static func renderAllAnnotatedPages(
+        paper: LoadedPDFPaper?,
+        summary: ExamAnalyticsSummary,
+        questionAnchors: [PDFQuestionAnchor] = []
+    ) -> [RenderedOverlayPage] {
+        guard let paper, !paper.slices.isEmpty else {
+            return []
+        }
+        let resolvedAnchors = questionAnchors.isEmpty ? paper.questionAnchors : questionAnchors
+        let pauseMarkers = buildPauseMarkers(summary: summary)
+
+        let activeSlices = paper.slices.filter { slice in
+            let sRect = slice.canvasCGRect
+            let yMin = sRect.minY - 80
+            let yMax = sRect.maxY + 80
+            let hasStroke = summary.strokesInScope.contains { strokeBelongsToVerticalBand($0.samples, minY: yMin, maxY: yMax) }
+            let hasHotspot = summary.eraseHotspots.contains { $0.cgRect.maxY >= yMin && $0.cgRect.minY <= yMax }
+            let hasPause = pauseMarkers.contains { $0.point.y >= yMin && $0.point.y <= yMax }
+            return hasStroke || hasHotspot || hasPause
+        }
+
+        let targetSlices = activeSlices.isEmpty ? Array(paper.slices.prefix(1)) : activeSlices
+        return renderSlices(targetSlices, paper: paper, summary: summary, questionAnchors: resolvedAnchors, includeTopHeaderBar: true)
+    }
+
+    /// 将多页标注图合成为自包含多页 `annotated_review.pdf`
+    public static func renderAnnotatedReviewPDF(pages: [RenderedOverlayPage]) -> Data? {
+        guard !pages.isEmpty else { return nil }
+        let firstSize = pages[0].image.size
+        let defaultBounds = CGRect(origin: .zero, size: CGSize(width: max(100, firstSize.width), height: max(100, firstSize.height)))
+        let renderer = UIGraphicsPDFRenderer(bounds: defaultBounds)
+        return renderer.pdfData { ctx in
+            for page in pages {
+                let sz = CGSize(width: max(100, page.image.size.width), height: max(100, page.image.size.height))
+                let bounds = CGRect(origin: .zero, size: sz)
+                ctx.beginPage(withBounds: bounds, pageInfo: [:])
+                page.image.draw(in: bounds)
+            }
+        }
+    }
+
+    private static func renderSlices(
+        _ targetSlices: [PDFPageSlice],
+        paper: LoadedPDFPaper,
+        summary: ExamAnalyticsSummary,
+        questionAnchors: [PDFQuestionAnchor],
+        includeTopHeaderBar: Bool
+    ) -> [RenderedOverlayPage] {
         let activeStrokes = summary.strokesInScope.filter { !$0.isErased && !$0.isUndone }
         let minTs = activeStrokes.map(\.startTs).min() ?? 0
         let maxTs = activeStrokes.map(\.startTs).max() ?? minTs
+        let allPauses = buildPauseMarkers(summary: summary)
 
         var results: [RenderedOverlayPage] = []
         for slice in targetSlices {
@@ -46,6 +105,8 @@ public enum StrokeOverlayRenderer {
                 let r = hs.cgRect
                 return r.maxY >= bandYMin && r.minY <= bandYMax
             }
+            let pagePauses = allPauses.filter { $0.point.y >= bandYMin && $0.point.y <= bandYMax }
+            let pageAnchors = questionAnchors.filter { $0.pageIndex == slice.block.pageIndex }
 
             if let rendered = renderSingleSlice(
                 document: paper.document,
@@ -53,13 +114,34 @@ public enum StrokeOverlayRenderer {
                 slice: slice,
                 strokes: pageStrokes,
                 hotspots: pageHotspots,
+                pauses: pagePauses,
+                anchors: pageAnchors,
                 minActiveTs: minTs,
-                maxActiveTs: maxTs
+                maxActiveTs: maxTs,
+                includeTopHeaderBar: includeTopHeaderBar
             ) {
                 results.append(rendered)
             }
         }
         return results
+    }
+
+    private static func buildPauseMarkers(summary: ExamAnalyticsSummary) -> [PauseMarker] {
+        let strokeByEventId = Dictionary(uniqueKeysWithValues: summary.strokesInScope.map { ($0.eventId, $0) })
+        let orderedActive = summary.strokesInScope.filter { !$0.isErased && !$0.isUndone }.sorted { $0.startTs < $1.startTs }
+        return summary.longPauses.compactMap { pause in
+            let sec = max(1, Int((Double(pause.durationMs) / 1000.0).rounded()))
+            if let currStroke = strokeByEventId[pause.eventId] {
+                if let idx = orderedActive.firstIndex(where: { $0.eventId == pause.eventId }), idx > 0,
+                   let lastPt = orderedActive[idx - 1].samples.last {
+                    return PauseMarker(point: CGPoint(x: lastPt.x, y: lastPt.y), durationSec: sec, questionId: pause.questionId)
+                }
+                if let firstPt = currStroke.samples.first {
+                    return PauseMarker(point: CGPoint(x: firstPt.x, y: firstPt.y), durationSec: sec, questionId: pause.questionId)
+                }
+            }
+            return nil
+        }
     }
 
     /// 渲染画布上局部框选区域（含原题与周边草稿的时间着色笔迹及擦除热区），供原位 AI 复盘与多轮对话使用
@@ -85,15 +167,20 @@ public enum StrokeOverlayRenderer {
         let minTs = activeStrokes.map(\.startTs).min() ?? 0
         let maxTs = activeStrokes.map(\.startTs).max() ?? minTs
 
+        let pauseMarkers = buildPauseMarkers(summary: summary).filter { targetRect.contains($0.point) }
+
         guard let (img, jpeg) = renderCanvasWindow(
             document: paper.document,
             slices: paper.slices,
             renderCanvasRect: targetRect,
             strokes: regionStrokes,
             hotspots: regionHotspots,
+            pauses: pauseMarkers,
+            anchors: [],
             minActiveTs: minTs,
             maxActiveTs: maxTs,
-            legendTitle: questionLabel
+            legendTitle: questionLabel,
+            topInfoBanner: nil
         ) else {
             return nil
         }
@@ -137,8 +224,11 @@ public enum StrokeOverlayRenderer {
         slice: PDFPageSlice,
         strokes: [AnalyticsStrokeItem],
         hotspots: [EraseHotspot],
+        pauses: [PauseMarker],
+        anchors: [PDFQuestionAnchor],
         minActiveTs: Int64,
-        maxActiveTs: Int64
+        maxActiveTs: Int64,
+        includeTopHeaderBar: Bool
     ) -> RenderedOverlayPage? {
         let sRect = slice.canvasCGRect
         guard sRect.width > 10, sRect.height > 10 else { return nil }
@@ -156,11 +246,17 @@ public enum StrokeOverlayRenderer {
                     }
                 }
                 if s.x > renderCanvasRect.maxX {
-                    let expandRight = min(sRect.maxX + 240.0, s.x + 24.0)
+                    let expandRight = min(sRect.maxX + 320.0, s.x + 28.0)
                     renderCanvasRect.size.width = max(renderCanvasRect.width, expandRight - renderCanvasRect.minX)
                 }
             }
         }
+
+        let activeN = strokes.filter { !$0.isErased && !$0.isUndone }.count
+        let erasedN = strokes.filter { $0.isErased && !$0.isUndone }.count
+        let topBanner: String? = includeTopHeaderBar
+            ? "第 \(slice.block.pageIndex) 页 · 本页写 \(activeN) 笔 · 涂改 \(erasedN) 笔 · 长停顿 \(pauses.count) 次 · 颜色：蓝(早)→紫(中)→红(晚)"
+            : nil
 
         guard let (img, jpegData) = renderCanvasWindow(
             document: document,
@@ -168,9 +264,12 @@ public enum StrokeOverlayRenderer {
             renderCanvasRect: renderCanvasRect,
             strokes: strokes,
             hotspots: hotspots,
+            pauses: pauses,
+            anchors: anchors,
             minActiveTs: minActiveTs,
             maxActiveTs: maxActiveTs,
-            legendTitle: "第 \(slice.block.pageIndex) 页"
+            legendTitle: "第 \(slice.block.pageIndex) 页",
+            topInfoBanner: topBanner
         ) else {
             return nil
         }
@@ -179,8 +278,8 @@ public enum StrokeOverlayRenderer {
             pageIndex: slice.block.pageIndex,
             image: img,
             jpegData: jpegData,
-            activeStrokeCount: strokes.filter { !$0.isErased && !$0.isUndone }.count,
-            erasedStrokeCount: strokes.filter { $0.isErased && !$0.isUndone }.count,
+            activeStrokeCount: activeN,
+            erasedStrokeCount: erasedN,
             hotspotCount: hotspots.count
         )
     }
@@ -191,17 +290,21 @@ public enum StrokeOverlayRenderer {
         renderCanvasRect: CGRect,
         strokes: [AnalyticsStrokeItem],
         hotspots: [EraseHotspot],
+        pauses: [PauseMarker],
+        anchors: [PDFQuestionAnchor],
         minActiveTs: Int64,
         maxActiveTs: Int64,
-        legendTitle: String
+        legendTitle: String,
+        topInfoBanner: String?
     ) -> (image: UIImage, jpegData: Data)? {
-        let longEdge = max(renderCanvasRect.width, renderCanvasRect.height)
+        let topHeaderReserve: CGFloat = topInfoBanner != nil ? 30.0 : 0.0
+        let longEdge = max(renderCanvasRect.width, renderCanvasRect.height + topHeaderReserve)
         let renderScale = min(2.0, maxLongEdgePx / max(1.0, longEdge))
         let pixelW = max(1, (renderCanvasRect.width * renderScale).rounded())
-        let pixelH = max(1, (renderCanvasRect.height * renderScale).rounded())
+        let pixelH = max(1, ((renderCanvasRect.height + topHeaderReserve) * renderScale).rounded())
         let outputSize = CGSize(width: pixelW, height: pixelH)
 
-        let format = UIGraphicsImageRendererFormat.default()
+        let format = UIGraphicsImageRendererFormat()
         format.scale = 1.0
         format.opaque = true
 
@@ -215,7 +318,7 @@ public enum StrokeOverlayRenderer {
 
             cg.saveGState()
             cg.scaleBy(x: renderScale, y: renderScale)
-            cg.translateBy(x: -renderCanvasRect.minX, y: -renderCanvasRect.minY)
+            cg.translateBy(x: -renderCanvasRect.minX, y: -renderCanvasRect.minY + topHeaderReserve)
 
             // 2. 绘制相交 PDF 切片 + 轻量淡化蒙版
             for slice in slices where slice.canvasCGRect.intersects(renderCanvasRect) {
@@ -237,13 +340,28 @@ public enum StrokeOverlayRenderer {
                 cg.restoreGState()
 
                 // 轻淡化纸面，突出时间着色手写墨迹
-                UIColor.white.withAlphaComponent(0.18).setFill()
+                UIColor.white.withAlphaComponent(0.14).setFill()
                 cg.fill(sRect)
 
                 if renderCanvasRect.width > sRect.width + 2 {
                     UIColor(hex: "#E4E4E7").setStroke()
                     cg.setLineWidth(1.0)
                     cg.stroke(sRect)
+                }
+            }
+
+            // 2.5 若存在题号锚点，在左侧微标出题号分界线与 Q 标签，辅助多模态对齐
+            if !anchors.isEmpty {
+                for anchor in anchors {
+                    let y = anchor.canvasRect.minY
+                    UIColor(hex: "#93C5FD").withAlphaComponent(0.55).setStroke()
+                    cg.saveGState()
+                    cg.setLineWidth(1.0)
+                    cg.setLineDash(phase: 0, lengths: [4.0, 4.0])
+                    cg.move(to: CGPoint(x: renderCanvasRect.minX + 4, y: y))
+                    cg.addLine(to: CGPoint(x: renderCanvasRect.maxX - 4, y: y))
+                    cg.strokePath()
+                    cg.restoreGState()
                 }
             }
 
@@ -287,7 +405,7 @@ public enum StrokeOverlayRenderer {
             }
             cg.restoreGState()
 
-            // 5. 反复擦除热区红虚线框与 擦×N 徽标
+            // 5. 反复擦除热区红虚线框与 涂改 N 笔 徽标
             for hs in hotspots {
                 let r = hs.cgRect.insetBy(dx: -4, dy: -4)
                 cg.saveGState()
@@ -299,10 +417,31 @@ public enum StrokeOverlayRenderer {
                 cg.stroke(r)
                 cg.restoreGState()
 
-                drawBadge(text: "擦×\(hs.count)", at: CGPoint(x: r.minX, y: max(renderCanvasRect.minY + 4, r.minY - 18)), in: cg)
+                drawBadge(
+                    text: "涂改 \(hs.count) 笔",
+                    at: CGPoint(x: r.minX, y: max(renderCanvasRect.minY + 4, r.minY - 18)),
+                    fillColor: UIColor(hex: "#DC2626"),
+                    in: cg
+                )
+            }
+
+            // 5.5 长停顿秒数高对比度橙红气泡（避让末笔落点右侧/上方）
+            for pause in pauses {
+                let px = min(renderCanvasRect.maxX - 76, max(renderCanvasRect.minX + 6, pause.point.x + 10))
+                let py = max(renderCanvasRect.minY + 4, min(renderCanvasRect.maxY - 22, pause.point.y - 20))
+                drawBadge(
+                    text: "停 \(pause.durationSec)s",
+                    at: CGPoint(x: px, y: py),
+                    fillColor: UIColor(hex: "#EA580C"),
+                    in: cg
+                )
             }
 
             cg.restoreGState()
+
+            if let topInfoBanner {
+                drawTopInfoBar(text: topInfoBanner, outputSize: outputSize, heightPx: topHeaderReserve * renderScale, in: cg)
+            }
 
             // 6. 右下角时间着色图例条（像素坐标系）
             drawLegend(in: cg, outputSize: outputSize, title: legendTitle)
@@ -357,7 +496,7 @@ public enum StrokeOverlayRenderer {
         return UIColor(red: CGFloat(r / 255.0), green: CGFloat(g / 255.0), blue: CGFloat(b / 255.0), alpha: 1.0)
     }
 
-    private static func drawBadge(text: String, at origin: CGPoint, in cg: CGContext) {
+    private static func drawBadge(text: String, at origin: CGPoint, fillColor: UIColor = UIColor(hex: "#DC2626"), in cg: CGContext) {
         let attrs: [NSAttributedString.Key: Any] = [
             .font: UIFont.boldSystemFont(ofSize: 10.5),
             .foregroundColor: UIColor.white
@@ -365,9 +504,27 @@ public enum StrokeOverlayRenderer {
         let ns = text as NSString
         let size = ns.size(withAttributes: attrs)
         let box = CGRect(x: origin.x, y: origin.y, width: size.width + 10, height: size.height + 4)
-        UIColor(hex: "#DC2626").setFill()
-        UIBezierPath(roundedRect: box, cornerRadius: 4).fill()
+        fillColor.setFill()
+        UIBezierPath(roundedRect: box, cornerRadius: 5).fill()
         ns.draw(in: box.insetBy(dx: 5, dy: 2), withAttributes: attrs)
+    }
+
+    private static func drawTopInfoBar(text: String, outputSize: CGSize, heightPx: CGFloat, in cg: CGContext) {
+        let barRect = CGRect(x: 0, y: 0, width: outputSize.width, height: max(24, heightPx))
+        UIColor(hex: "#18181B").setFill()
+        cg.fill(barRect)
+
+        let fontSize = max(10.5, min(14.0, barRect.height * 0.44))
+        let attrs: [NSAttributedString.Key: Any] = [
+            .font: UIFont.systemFont(ofSize: fontSize, weight: .semibold),
+            .foregroundColor: UIColor.white
+        ]
+        let ns = text as NSString
+        let sz = ns.size(withAttributes: attrs)
+        ns.draw(
+            at: CGPoint(x: 14, y: (barRect.height - sz.height) / 2.0),
+            withAttributes: attrs
+        )
     }
 
     private static func drawLegend(in cg: CGContext, outputSize: CGSize, title: String) {

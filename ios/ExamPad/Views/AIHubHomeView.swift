@@ -41,30 +41,38 @@ public struct AIHubHomeView: View {
     }
 
     public var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 10) {
-                headerRow
-                crossAssistantHubCard
-                typeMasteryAndQuestionBankCard
-                AIConfigEditorView(config: $config, palette: palette, sideBySideThreshold: 640)
+        VStack(spacing: 0) {
+            headerRow
+                .padding(.horizontal, 20)
+                .padding(.top, 10)
+                .padding(.bottom, 8)
+                .background(palette.surface)
+                .overlay(Rectangle().frame(height: 1).foregroundColor(palette.border), alignment: .bottom)
 
-                ViewThatFits(in: .horizontal) {
-                    HStack(alignment: .top, spacing: 12) {
-                        appearanceAndPenCard
-                            .frame(maxWidth: .infinity, alignment: .topLeading)
-                        crossAIMemoryOverviewCard
-                            .frame(maxWidth: .infinity, alignment: .topLeading)
-                    }
-                    .frame(minWidth: 720)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 10) {
+                    crossAssistantHubCard
+                    typeMasteryAndQuestionBankCard
+                    AIConfigEditorView(config: $config, palette: palette, sideBySideThreshold: 640)
 
-                    VStack(alignment: .leading, spacing: 10) {
-                        appearanceAndPenCard
-                        crossAIMemoryOverviewCard
+                    ViewThatFits(in: .horizontal) {
+                        HStack(alignment: .top, spacing: 12) {
+                            appearanceAndPenCard
+                                .frame(maxWidth: .infinity, alignment: .topLeading)
+                            crossAIMemoryOverviewCard
+                                .frame(maxWidth: .infinity, alignment: .topLeading)
+                        }
+                        .frame(minWidth: 720)
+
+                        VStack(alignment: .leading, spacing: 10) {
+                            appearanceAndPenCard
+                            crossAIMemoryOverviewCard
+                        }
                     }
                 }
+                .padding(.horizontal, 20)
+                .padding(.vertical, 10)
             }
-            .padding(.horizontal, 20)
-            .padding(.vertical, 10)
         }
         .background(palette.canvasBg.ignoresSafeArea())
         .onAppear {

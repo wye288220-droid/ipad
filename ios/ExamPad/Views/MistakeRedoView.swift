@@ -387,11 +387,18 @@ public struct MistakeRedoView: View {
             Text("艾宾浩斯间隔计划已自动更新（+3 天 / +7 天 / 已掌握）。")
                 .font(.system(size: 13))
                 .foregroundColor(palette.textSecondary)
-            Button("返回试卷库") {
+            Button {
                 dismiss()
+            } label: {
+                Text("返回试卷库")
+                    .font(.system(size: 13.5, weight: .semibold))
+                    .foregroundColor(palette.activeFg)
+                    .padding(.horizontal, 18)
+                    .padding(.vertical, 9)
+                    .background(palette.activeBg)
+                    .cornerRadius(AppTheme.innerRadius)
             }
-            .buttonStyle(.borderedProminent)
-            .tint(palette.activeBg)
+            .buttonStyle(.plain)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }

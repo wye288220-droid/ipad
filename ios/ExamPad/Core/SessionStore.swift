@@ -77,12 +77,15 @@ public final class SessionStore: ObservableObject {
     @Published public private(set) var activeQuestionId: String
     @Published public private(set) var locked: Bool = false
     @Published public private(set) var ended: Bool = false
+    @Published public private(set) var isPaused: Bool = false
     @Published public private(set) var state: ReplayedSessionState = ReplayedSessionState()
 
     // 当前活跃试卷的 PDFKit 长卷切片与二进制（UI 视图使用）
     @Published public var loadedPDF: LoadedPDFPaper?
 
     private var monoStartMs: Int64?
+    private var accumulatedActiveMs: Int64 = 0
+    private var activeSegmentMonoStartMs: Int64?
     private var lastTs: Int64 = 0
     private var eventSeq: Int = 0
     private var strokeSeq: Int = 0
@@ -148,13 +151,23 @@ public final class SessionStore: ObservableObject {
     ) {
         self.paperHash = paperHash
         self.paperTitle = paperTitle
-        self.layoutMap = layoutMap
+        if let loadedPDF, !loadedPDF.layoutMap.isEmpty,
+           layoutMap.allSatisfy({ $0.questionIds.isEmpty }) {
+            self.layoutMap = loadedPDF.layoutMap
+        } else {
+            self.layoutMap = layoutMap
+        }
         self.loadedPDF = loadedPDF
         if let qids = questionIds, !qids.isEmpty {
             self.questionIds = qids
             if events.isEmpty {
                 self.activeQuestionId = qids[0]
             }
+        } else if let loadedPDF, !loadedPDF.questionAnchors.isEmpty, events.isEmpty {
+            let maxQ = loadedPDF.questionAnchors.map(\.questionNumber).max() ?? 1
+            let anchorQids = (1...min(135, max(1, maxQ))).map { String(format: "q%03d", $0) }
+            self.questionIds = anchorQids
+            self.activeQuestionId = anchorQids[0]
         }
     }
 
@@ -170,8 +183,30 @@ public final class SessionStore: ObservableObject {
         return resolved
     }
 
+    public func pauseTimer() {
+        guard startTs != nil, !ended, !isPaused else { return }
+        if let segStart = activeSegmentMonoStartMs {
+            accumulatedActiveMs += max(0, nowMonoMsFn() - segStart)
+        }
+        activeSegmentMonoStartMs = nil
+        isPaused = true
+    }
+
+    public func resumeTimer() {
+        guard startTs != nil, !ended, isPaused else { return }
+        activeSegmentMonoStartMs = nowMonoMsFn()
+        isPaused = false
+    }
+
     public func elapsedMs() -> Int64 {
-        guard startTs != nil, let mStart = monoStartMs else { return 0 }
+        guard startTs != nil else { return 0 }
+        if ended || isPaused {
+            return max(0, accumulatedActiveMs)
+        }
+        if let segStart = activeSegmentMonoStartMs {
+            return max(0, accumulatedActiveMs + max(0, nowMonoMsFn() - segStart))
+        }
+        guard let mStart = monoStartMs else { return max(0, accumulatedActiveMs) }
         return max(0, nowMonoMsFn() - mStart)
     }
 
@@ -192,8 +227,12 @@ public final class SessionStore: ObservableObject {
             return first
         }
         let wall = max(0, nowWallMsFn())
+        let mono = nowMonoMsFn()
         startTs = wall
-        monoStartMs = nowMonoMsFn()
+        monoStartMs = mono
+        accumulatedActiveMs = 0
+        activeSegmentMonoStartMs = mono
+        isPaused = false
         lastTs = wall
         lastFlushAtTs = wall
         return appendEvent(.sessionStart(mode: mode, timeLimitMs: timeLimitMs))
@@ -201,7 +240,7 @@ public final class SessionStore: ObservableObject {
 
     @discardableResult
     public func checkTimeLimit() -> Bool {
-        guard startTs != nil, !ended else { return false }
+        guard startTs != nil, !ended, !isPaused else { return false }
         if mode == .strictExam, let limit = timeLimitMs, elapsedMs() >= limit {
             _ = end(reason: .timeout)
             return true
@@ -215,6 +254,11 @@ public final class SessionStore: ObservableObject {
         if ended, let lastEnd = events.last(where: { $0.type == .sessionEnd }) {
             return lastEnd
         }
+        if !isPaused, let segStart = activeSegmentMonoStartMs {
+            accumulatedActiveMs += max(0, nowMonoMsFn() - segStart)
+        }
+        activeSegmentMonoStartMs = nil
+        isPaused = false
         let ev = appendEvent(.sessionEnd(reason: reason))
         endTs = ev.ts
         ended = true
@@ -266,7 +310,7 @@ public final class SessionStore: ObservableObject {
         }
     }
 
-    /// 添加笔迹（若未开考则静默自动开考，首笔零丢失 — V3-3）
+    /// 添加笔迹（若未开考则静默自动开考，若处于暂停态则自动续计，并按 PDF 坐标空间锚定题号）
     @discardableResult
     public func addStroke(
         samples: [StrokeSample],
@@ -275,12 +319,22 @@ public final class SessionStore: ObservableObject {
     ) -> SessionMutationResult {
         if startTs == nil {
             _ = start()
+        } else if isPaused && !ended {
+            resumeTimer()
         }
         if let reason = canMutateExam() {
             return .rejected(reason)
         }
         guard !samples.isEmpty else {
             return .rejected("empty_samples")
+        }
+
+        if let anchors = loadedPDF?.questionAnchors, !anchors.isEmpty,
+           let matchedAnchor = PDFQuestionLocator.resolveQuestionAnchor(forSamples: samples, anchors: anchors) {
+            if matchedAnchor.questionNumber >= 1 && matchedAnchor.questionNumber <= 135 {
+                ensureQuestionCount(atLeast: matchedAnchor.questionNumber)
+            }
+            activeQuestionId = matchedAnchor.questionId
         }
 
         strokeSeq += 1
@@ -330,6 +384,16 @@ public final class SessionStore: ObservableObject {
             cleanRect = Array(rect.prefix(4)).map { ($0 * 1000.0).rounded() / 1000.0 }
         } else {
             cleanRect = [0, 0, 0, 0]
+        }
+        if let anchors = loadedPDF?.questionAnchors, !anchors.isEmpty {
+            let (rx1, ry1, rx2, ry2) = CanvasCoords.normalizeRect(cleanRect)
+            let cgRect = CGRect(x: rx1, y: ry1, width: max(1, rx2 - rx1), height: max(1, ry2 - ry1))
+            if let matchedAnchor = PDFQuestionLocator.resolveQuestionAnchor(forRect: cgRect, anchors: anchors) {
+                if matchedAnchor.questionNumber >= 1 && matchedAnchor.questionNumber <= 135 {
+                    ensureQuestionCount(atLeast: matchedAnchor.questionNumber)
+                }
+                activeQuestionId = matchedAnchor.questionId
+            }
         }
         let ev = appendEvent(.erase(eraseId: eraseId, rect: cleanRect, erasedStrokeIds: validIds))
         return .ok(ev)
@@ -470,25 +534,65 @@ public final class SessionStore: ObservableObject {
         self.timeLimitMs = meta.timeLimitMs
         self.paperHash = meta.paperHash
         self.paperTitle = meta.paperTitle
-        self.layoutMap = meta.layoutMap
+        if let loadedPDF, !loadedPDF.layoutMap.isEmpty,
+           meta.layoutMap.allSatisfy({ $0.questionIds.isEmpty }) {
+            self.layoutMap = loadedPDF.layoutMap
+        } else {
+            self.layoutMap = meta.layoutMap
+        }
         self.questionIds = snap.questionIds.isEmpty ? ["q001"] : snap.questionIds
         self.strokeStyles = meta.strokeStyles
         self.loadedPDF = loadedPDF
         self.startTs = meta.startTs
         self.endTs = meta.endTs
 
-        if let sTs = meta.startTs {
-            let wallElapsed = max(Int64(0), nowWallMsFn() - sTs)
-            self.monoStartMs = nowMonoMsFn() - wallElapsed
-        } else {
-            self.monoStartMs = nil
-        }
-
         self.events = snap.events
         self.state = Self.replayEvents(snap.events)
         self.activeQuestionId = self.state.activeQuestionId ?? self.questionIds[0]
         self.ended = self.state.ended
         self.locked = self.state.ended
+
+        let monoNow = nowMonoMsFn()
+        if let sTs = meta.startTs {
+            let wallElapsed = max(Int64(0), nowWallMsFn() - sTs)
+            self.monoStartMs = monoNow - wallElapsed
+
+            if let savedActiveMs = meta.accumulatedActiveMs {
+                if self.ended {
+                    self.accumulatedActiveMs = max(0, savedActiveMs)
+                    self.isPaused = false
+                    self.activeSegmentMonoStartMs = nil
+                } else if meta.isPaused == true {
+                    self.accumulatedActiveMs = max(0, savedActiveMs)
+                    self.isPaused = true
+                    self.activeSegmentMonoStartMs = nil
+                } else {
+                    let sinceFlush = max(Int64(0), nowWallMsFn() - snap.updatedAt)
+                    self.accumulatedActiveMs = max(0, savedActiveMs) + sinceFlush
+                    self.isPaused = false
+                    self.activeSegmentMonoStartMs = monoNow
+                }
+            } else if self.ended {
+                let endAnchor = meta.endTs ?? snap.updatedAt
+                self.accumulatedActiveMs = max(0, endAnchor - sTs)
+                self.isPaused = false
+                self.activeSegmentMonoStartMs = nil
+            } else if meta.isPaused == true {
+                self.accumulatedActiveMs = max(0, snap.updatedAt - sTs)
+                self.isPaused = true
+                self.activeSegmentMonoStartMs = nil
+            } else {
+                self.accumulatedActiveMs = 0
+                self.isPaused = false
+                self.activeSegmentMonoStartMs = self.monoStartMs
+            }
+        } else {
+            self.monoStartMs = nil
+            self.accumulatedActiveMs = 0
+            self.isPaused = false
+            self.activeSegmentMonoStartMs = nil
+        }
+
         self.eventSeq = snap.events.count
         self.strokeSeq = self.state.strokesById.count
         self.eraseSeq = self.state.eraseById.count
@@ -505,7 +609,15 @@ public final class SessionStore: ObservableObject {
         questionIds: [String]? = nil
     ) {
         let resolvedLimit: Int64? = (mode == .practice) ? nil : max(1000, timeLimitMs ?? 120 * 60 * 1000)
-        let qids = (questionIds?.isEmpty == false) ? questionIds! : ["q001"]
+        let qids: [String]
+        if let questionIds, !questionIds.isEmpty {
+            qids = questionIds
+        } else if !loaded.questionAnchors.isEmpty {
+            let maxQ = loaded.questionAnchors.map(\.questionNumber).max() ?? 1
+            qids = (1...min(135, max(1, maxQ))).map { String(format: "q%03d", $0) }
+        } else {
+            qids = ["q001"]
+        }
         let newId = Self.generateSessionId(nowWallMs: nowWallMsFn())
         let blankMeta = SessionMeta(
             schemaVersion: 1,
@@ -609,7 +721,9 @@ public final class SessionStore: ObservableObject {
             paperTitle: paperTitle,
             layoutMap: layoutMap,
             strokeStyles: strokeStyles,
-            syncState: "local_only"
+            syncState: "local_only",
+            accumulatedActiveMs: startTs != nil ? elapsedMs() : nil,
+            isPaused: startTs != nil ? isPaused : nil
         )
     }
 
@@ -637,10 +751,132 @@ public final class SessionStore: ObservableObject {
     public func exportZipData() throws -> Data {
         let sessionData = try exportSessionJsonData()
         let eventsData = try exportEventsJsonlData()
-        return ZipWriter.buildZip(entries: [
+        let anchors = loadedPDF?.questionAnchors ?? []
+        let summary = ExamAnalyticsEngine.analyze(
+            sessionId: sessionId,
+            paperTitle: paperTitle,
+            mode: mode,
+            events: events,
+            layoutMap: layoutMap,
+            strokeStyles: strokeStyles,
+            questionIds: questionIds,
+            questionAnchors: anchors
+        )
+
+        var entries: [ZipEntry] = [
             ZipEntry(name: "session.json", data: sessionData),
             ZipEntry(name: "events.jsonl", data: eventsData)
-        ])
+        ]
+
+        let hasPDF = loadedPDF != nil
+        let annotatedPages: [RenderedOverlayPage] = hasPDF
+            ? StrokeOverlayRenderer.renderAllAnnotatedPages(paper: loadedPDF, summary: summary, questionAnchors: anchors)
+            : []
+
+        let readme = buildReadmeForAI(summary: summary, anchors: anchors, annotatedPages: annotatedPages, hasPDF: hasPDF)
+        entries.append(ZipEntry(name: "README_FOR_AI.md", data: Data(readme.utf8)))
+
+        if hasPDF {
+            if let pdfData = StrokeOverlayRenderer.renderAnnotatedReviewPDF(pages: annotatedPages) {
+                entries.append(ZipEntry(name: "annotated_review.pdf", data: pdfData))
+            }
+            for page in annotatedPages {
+                let filename = String(format: "pages/page_%02d_annotated.jpg", page.pageIndex)
+                entries.append(ZipEntry(name: filename, data: page.jpegData))
+            }
+        }
+
+        return ZipWriter.buildZip(entries: entries)
+    }
+
+    private func buildReadmeForAI(
+        summary: ExamAnalyticsSummary,
+        anchors: [PDFQuestionAnchor],
+        annotatedPages: [RenderedOverlayPage],
+        hasPDF: Bool
+    ) -> String {
+        let activeMs = elapsedMs() > 0 ? elapsedMs() : summary.totalDurationMs
+        let activeSec = Int((Double(activeMs) / 1000.0).rounded())
+        let activeMin = activeSec / 60
+        let activeRemSec = activeSec % 60
+        let activeDurText = activeMin > 0 ? "\(activeMin)分\(activeRemSec)秒" : "\(activeSec)秒"
+        let sessionStartTs = events.first(where: { $0.type == .sessionStart })?.ts ?? events.first?.ts ?? 0
+
+        func relTime(_ ts: Int64) -> String {
+            let s = max(0, Double(ts - sessionStartTs) / 1000.0)
+            return String(format: "%.1fs", s)
+        }
+
+        var lines: [String] = []
+        lines.append("# ExamPad AI 复盘导读（含 PDF 原卷底板与真实做题反应）")
+        lines.append("")
+        lines.append("## 给 AI 导师的重要读取说明")
+        if hasPDF {
+            lines.append("- 本压缩包已包含可视化底板文件：`annotated_review.pdf`（多页合一复盘 PDF）与 `pages/page_01_annotated.jpg` 等逐页高清标注图（共 \(annotatedPages.count) 页）。")
+            lines.append("- 标注图以浅白原 PDF 试卷为底板，叠加了考生的手写笔迹（蓝=早期 → 紫=中期 → 红=晚期/修改）、浅灰虚线（被擦除的草稿笔迹）、红色虚线框（反复涂改热区）与橙红气泡（`停 Xs` 长停顿秒数）。")
+            lines.append("- **请务必结合 `annotated_review.pdf` / `pages/*.jpg` 中的原题图与手写演算草稿，对照下方逐页逐题文本与真实反应数据进行复盘；切勿只统计纯笔画数！**")
+        } else {
+            lines.append("- 本次导出未关联原始 PDF 底板数据，请结合下方行为统计与 `session.json` / `events.jsonl` 进行复盘。")
+        }
+        lines.append("")
+        lines.append("## 整场作答概况")
+        lines.append("- 试卷名称：\(summary.paperTitle)")
+        lines.append("- 场次 ID：`\(sessionId)` · 做题模式：\(mode.label)")
+        lines.append("- 实际活跃做题时长：\(activeDurText)（\(activeMs) ms）· 当前是否暂停：\(isPaused ? "是" : "否")")
+        lines.append("- 全局行为统计：有效笔迹 \(summary.activeStrokeCount) 笔 · 软删除擦除 \(summary.erasedStrokeCount) 笔 · 撤销 \(summary.undoCount) 次 · 长停顿 \(summary.longPauses.count) 次 · 擦除热区 \(summary.eraseHotspots.count) 处")
+        lines.append("")
+        lines.append("## 逐页与逐题反应明细")
+
+        if anchors.isEmpty {
+            lines.append("- 暂未识别到具体题号锚点；请直接对照 `annotated_review.pdf` 中的 PDF 底板、笔迹时间色与停顿标注查看作答轨迹。")
+        } else {
+            let anchorsByPage = Dictionary(grouping: anchors, by: \.pageIndex)
+            for pageIdx in anchorsByPage.keys.sorted() {
+                let pageAnchors = (anchorsByPage[pageIdx] ?? []).sorted { $0.questionNumber < $1.questionNumber }
+                lines.append("")
+                lines.append("### 第 \(pageIdx) 页")
+                if let passage = pageAnchors.compactMap(\.passageExcerpt).first {
+                    lines.append("**本页关联材料摘录：**")
+                    lines.append("> \(passage.replacingOccurrences(of: "\n", with: " "))")
+                }
+
+                for anchor in pageAnchors {
+                    let qStrokes = summary.strokesInScope.filter { $0.questionId == anchor.questionId }
+                    let qActive = qStrokes.filter { !$0.isErased && !$0.isUndone }
+                    let qErased = qStrokes.filter { $0.isErased && !$0.isUndone }
+                    let qScratch = qActive.filter { $0.layer == .scratch }.count
+                    let qPauses = summary.longPauses.filter { $0.questionId == anchor.questionId }
+                    let qHotspots = summary.eraseHotspots.filter { $0.questionId == anchor.questionId }
+
+                    let durMs = summary.questionDurations[anchor.questionId] ?? {
+                        guard let minS = qStrokes.map(\.startTs).min(),
+                              let maxE = qStrokes.map(\.endTs).max() else { return Int64(0) }
+                        return max(0, maxE - minS)
+                    }()
+                    let durSec = Int((Double(durMs) / 1000.0).rounded())
+                    let spanText: String
+                    if let minS = qStrokes.map(\.startTs).min(),
+                       let maxE = qStrokes.map(\.endTs).max() {
+                        spanText = "\(relTime(minS))–\(relTime(maxE))"
+                    } else {
+                        spanText = "未落笔"
+                    }
+
+                    lines.append("")
+                    lines.append("#### 第 \(anchor.questionNumber) 题（`\(anchor.questionId)`）")
+                    lines.append("- 题干摘录：\(anchor.excerptText.replacingOccurrences(of: "\n", with: " "))")
+                    lines.append("- 作答反应：耗时 \(durSec)s（\(spanText)）· 有效笔迹 \(qActive.count) 笔（其中右侧/边缘草稿区演算 \(qScratch) 笔）· 涂改擦除 \(qErased.count) 笔（反复涂改热区 \(qHotspots.count) 处）")
+                    if !qPauses.isEmpty {
+                        let pauseList = qPauses.map { p in
+                            let ps = Int((Double(p.durationMs) / 1000.0).rounded())
+                            return "\(relTime(p.startTs))–\(relTime(p.endTs)) 停顿 \(ps)s"
+                        }.joined(separator: "；")
+                        lines.append("- 长停顿卡点：\(pauseList)")
+                    }
+                }
+            }
+        }
+        return lines.joined(separator: "\n") + "\n"
     }
 
     private func nextEventId() -> String {

@@ -194,6 +194,9 @@ public struct StudyDashboardMetrics: Equatable, Sendable {
     }
 
     public static func estimateSessionDurationSec(_ snap: SessionSnapshot) -> Int {
+        if let activeMs = snap.session.accumulatedActiveMs {
+            return min(6 * 3600, Int((Double(max(0, activeMs)) / 1000.0).rounded()))
+        }
         guard let start = snap.session.startTs else { return 0 }
         let lastEventTs = snap.events.map(\.ts).max() ?? start
         let endAnchor = snap.session.endTs ?? max(lastEventTs, snap.updatedAt)

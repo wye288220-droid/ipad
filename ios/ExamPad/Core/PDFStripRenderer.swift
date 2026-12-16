@@ -28,6 +28,7 @@ public struct LoadedPDFPaper {
     public let totalCanvasHeight: Double
     public let pdfData: Data
     public let isSeamless: Bool
+    public let questionAnchors: [PDFQuestionAnchor]
 
     public init(
         document: PDFDocument,
@@ -37,7 +38,8 @@ public struct LoadedPDFPaper {
         layoutMap: [LayoutBlock],
         totalCanvasHeight: Double,
         pdfData: Data,
-        isSeamless: Bool = true
+        isSeamless: Bool = true,
+        questionAnchors: [PDFQuestionAnchor] = []
     ) {
         self.document = document
         self.paperHash = paperHash
@@ -47,6 +49,7 @@ public struct LoadedPDFPaper {
         self.totalCanvasHeight = totalCanvasHeight
         self.pdfData = pdfData
         self.isSeamless = isSeamless
+        self.questionAnchors = questionAnchors
     }
 }
 
@@ -109,15 +112,27 @@ public enum PDFStripRenderer {
 
         let gapY = seamless ? 0.0 : CanvasConstants.defaultGapY
         let layout = CanvasCoords.computeLongScrollLayout(pages: pageInputs, gapY: gapY)
+        let anchors = PDFQuestionLocator.extractAnchors(document: document, slices: layout.slices)
+        let populatedBlocks = PDFQuestionLocator.populateLayoutMap(layout.layoutMap, anchors: anchors)
+        let populatedSlices = layout.slices.enumerated().map { idx, s in
+            PDFPageSlice(
+                block: idx < populatedBlocks.count ? populatedBlocks[idx] : s.block,
+                trimTop: s.trimTop,
+                trimBottom: s.trimBottom,
+                origWidth: s.origWidth,
+                origHeight: s.origHeight
+            )
+        }
         return LoadedPDFPaper(
             document: document,
             paperHash: resolvedHash,
             paperTitle: title,
-            slices: layout.slices,
-            layoutMap: layout.layoutMap,
+            slices: populatedSlices,
+            layoutMap: populatedBlocks,
             totalCanvasHeight: layout.totalHeight,
             pdfData: pdfData,
-            isSeamless: seamless
+            isSeamless: seamless,
+            questionAnchors: anchors
         )
     }
 
