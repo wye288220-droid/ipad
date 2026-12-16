@@ -335,7 +335,7 @@ public struct KeychainHelper: APIKeyStore, Sendable {
     }
 
     public func deleteGatewayToken() throws {
-        try deleteSecret(Self.cliGatewayAccount)
+        try deleteSecret(account: Self.cliGatewayAccount)
     }
 
     public func hasGatewayToken() -> Bool {
