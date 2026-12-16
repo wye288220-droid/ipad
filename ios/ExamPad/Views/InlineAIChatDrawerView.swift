@@ -1,10 +1,12 @@
 import SwiftUI
 import UIKit
 
-/// 丝滑「边看题 · 边对话」原位 AI 对话抽屉（横屏右置 / 竖屏底置，100% 适配护眼三主题）
+/// 丝滑「左 PDF · 右 AI」分屏语音与列式讲解抽屉（横屏右置 / 竖屏底置，100% 适配护眼三主题）
 public struct InlineAIChatDrawerView: View {
     public let thread: QuestionChatThread
     public let paperThreads: [QuestionChatThread]
+    public let questionAnchors: [PDFQuestionAnchor]
+    public let selectedQuestionNumber: Int?
     public let config: AIReviewConfig
     public let palette: ThemePalette
     public let memoryEntryCount: Int
@@ -12,6 +14,7 @@ public struct InlineAIChatDrawerView: View {
     public let errorText: String?
     public let toastText: String?
     public let onSelectThread: (QuestionChatThread) -> Void
+    public let onSelectQuestionAnchor: ((PDFQuestionAnchor) -> Void)?
     public let onSendMessage: (String) -> Void
     public let onThinkingPathAnalysis: ((String) -> Void)?
     public let onSaveToMemory: () -> Void
@@ -26,7 +29,8 @@ public struct InlineAIChatDrawerView: View {
     @State private var pasteDraft: String = ""
 
     private let quickPrompts: [String] = [
-        "为什么错？",
+        "第1题怎么讲",
+        "列式子推导",
         "更快估算",
         "梳理易错陷阱"
     ]
@@ -34,6 +38,8 @@ public struct InlineAIChatDrawerView: View {
     public init(
         thread: QuestionChatThread,
         paperThreads: [QuestionChatThread],
+        questionAnchors: [PDFQuestionAnchor] = [],
+        selectedQuestionNumber: Int? = nil,
         config: AIReviewConfig,
         palette: ThemePalette,
         memoryEntryCount: Int,
@@ -41,6 +47,7 @@ public struct InlineAIChatDrawerView: View {
         errorText: String?,
         toastText: String?,
         onSelectThread: @escaping (QuestionChatThread) -> Void,
+        onSelectQuestionAnchor: ((PDFQuestionAnchor) -> Void)? = nil,
         onSendMessage: @escaping (String) -> Void,
         onThinkingPathAnalysis: ((String) -> Void)? = nil,
         onSaveToMemory: @escaping () -> Void,
@@ -51,6 +58,8 @@ public struct InlineAIChatDrawerView: View {
     ) {
         self.thread = thread
         self.paperThreads = paperThreads
+        self.questionAnchors = questionAnchors
+        self.selectedQuestionNumber = selectedQuestionNumber
         self.config = config
         self.palette = palette
         self.memoryEntryCount = memoryEntryCount
@@ -58,6 +67,7 @@ public struct InlineAIChatDrawerView: View {
         self.errorText = errorText
         self.toastText = toastText
         self.onSelectThread = onSelectThread
+        self.onSelectQuestionAnchor = onSelectQuestionAnchor
         self.onSendMessage = onSendMessage
         self.onThinkingPathAnalysis = onThinkingPathAnalysis
         self.onSaveToMemory = onSaveToMemory
@@ -72,7 +82,10 @@ public struct InlineAIChatDrawerView: View {
             headerBar
             Divider().background(palette.border)
 
-            if paperThreads.count > 1 {
+            if !questionAnchors.isEmpty {
+                questionAnchorBar
+                Divider().background(palette.border)
+            } else if paperThreads.count > 1 {
                 threadSwitcherBar
                 Divider().background(palette.border)
             }
@@ -128,7 +141,7 @@ public struct InlineAIChatDrawerView: View {
                     memoryBadge
                 }
 
-                Text("画布原位锁定中 · 可直接在左侧缩放查看题干与手写草稿")
+                Text("左 PDF 原卷可缩放对照 · 语音/文字问「第几题怎么讲」自动定位列式")
                     .font(.system(size: 10.5))
                     .foregroundColor(palette.textSecondary)
                     .lineLimit(1)
@@ -204,6 +217,40 @@ public struct InlineAIChatDrawerView: View {
             .lineLimit(1)
     }
 
+    private var questionAnchorBar: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 6) {
+                Text("题号定位:")
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .foregroundColor(palette.textSecondary)
+                ForEach(questionAnchors) { anchor in
+                    let isSelected = (selectedQuestionNumber == anchor.questionNumber)
+                    Button {
+                        onSelectQuestionAnchor?(anchor)
+                    } label: {
+                        Text("第\(anchor.questionNumber)题")
+                            .font(.system(size: 11, weight: isSelected ? .bold : .medium))
+                            .monospacedDigit()
+                            .foregroundColor(isSelected ? palette.activeFg : palette.textPrimary)
+                            .padding(.horizontal, 9)
+                            .padding(.vertical, 4)
+                            .background(isSelected ? palette.activeBg : palette.muted)
+                            .cornerRadius(12)
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 12)
+                                    .stroke(isSelected ? palette.activeBg : palette.border, lineWidth: 0.8)
+                            )
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("ai_question_pill_\(anchor.questionNumber)")
+                }
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 6)
+        }
+        .background(palette.canvasBg.opacity(0.65))
+    }
+
     private var threadSwitcherBar: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 6) {
@@ -273,18 +320,19 @@ public struct InlineAIChatDrawerView: View {
 
     private var emptyPromptCard: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("已锚定 PDF 原位框选区域")
-                .font(.system(size: 12.5, weight: .semibold))
+            Text("左 PDF · 右 AI 语音列式复盘")
+                .font(.system(size: 13, weight: .bold))
                 .foregroundColor(palette.textPrimary)
-            Text("系统已自动提取本题框内的题目截图、蓝→红时间着色演算笔迹与你的跨 AI 历史学习记忆。点击下方快捷提问或输入问题即可直接探讨。")
+            Text("直接点击下方大号麦克风语音说「第 3 题怎么讲」，或点击上方题号胶囊，系统会自动把左侧 PDF 定位到该题并附带 PDF 底板与手写笔迹，右侧逐行清晰列式子讲解。")
                 .font(.system(size: 11.5))
                 .foregroundColor(palette.textSecondary)
             Button {
-                onSendMessage("请结合本题图、我的时间着色手写演算笔迹和跨 AI 历史记忆，指出卡点与错因并给出更快估算解法。")
+                let targetNum = selectedQuestionNumber ?? questionAnchors.first?.questionNumber ?? 1
+                onSendMessage("请结合第 \(targetNum) 题的 PDF 原题与我的蓝→红手写演算笔迹，逐行列式子给出解题步骤并指出卡点。")
             } label: {
                 HStack(spacing: 6) {
                     Image(systemName: "sparkles")
-                    Text("立即发起本题诊断")
+                    Text("立即发起本题列式诊断")
                         .fontWeight(.semibold)
                 }
                 .font(.system(size: 12))
@@ -306,7 +354,7 @@ public struct InlineAIChatDrawerView: View {
     private func messageBubble(_ turn: ChatTurn) -> some View {
         let isUser = turn.role == .user
         let isSystem = turn.role == .system
-        return VStack(alignment: .leading, spacing: 5) {
+        return VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 6) {
                 Text(turn.role.displayLabel)
                     .font(.system(size: 10.5, weight: .semibold))
@@ -329,9 +377,7 @@ public struct InlineAIChatDrawerView: View {
                     .foregroundColor(palette.textSecondary)
             }
 
-            markdownTextView(turn.content)
-                .font(.system(size: 12.5))
-                .foregroundColor(palette.textPrimary)
+            richMessageContentView(turn.content)
                 .textSelection(.enabled)
                 .fixedSize(horizontal: false, vertical: true)
         }
@@ -508,23 +554,24 @@ public struct InlineAIChatDrawerView: View {
                 } label: {
                     ZStack {
                         RoundedRectangle(cornerRadius: AppTheme.innerRadius)
-                            .fill(speechRecognizer.state.isListening ? Color(hex: "#DC2626") : palette.muted)
+                            .fill(speechRecognizer.state.isListening ? Color(hex: "#DC2626") : palette.activeBg)
                             .overlay(
                                 RoundedRectangle(cornerRadius: AppTheme.innerRadius)
-                                    .stroke(speechRecognizer.state.isListening ? Color(hex: "#EF4444") : palette.border, lineWidth: 1)
+                                    .stroke(speechRecognizer.state.isListening ? Color(hex: "#EF4444") : palette.activeBg, lineWidth: 1)
                             )
                         Image(systemName: speechRecognizer.state.isListening ? "stop.fill" : "mic.fill")
-                            .font(.system(size: 16, weight: .semibold))
-                            .foregroundColor(speechRecognizer.state.isListening ? .white : palette.textPrimary)
+                            .font(.system(size: 18, weight: .bold))
+                            .foregroundColor(speechRecognizer.state.isListening ? .white : palette.activeFg)
                     }
-                    .frame(width: 44, height: 44)
+                    .frame(width: 48, height: 48)
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .disabled(isSending)
-                .accessibilityLabel(speechRecognizer.state.isListening ? "停止语音听写" : "语音输入思路")
+                .accessibilityIdentifier("ai_drawer_voice_mic_btn")
+                .accessibilityLabel(speechRecognizer.state.isListening ? "停止语音听写" : "语音提问第几题")
 
-                TextField("口述或输入你的解题思路路径...", text: $inputText, axis: .vertical)
+                TextField("语音或输入「第3题怎么讲」，AI 自动定位并列式讲解...", text: $inputText, axis: .vertical)
                     .lineLimit(1...3)
                     .font(.system(size: 12.5))
                     .foregroundColor(palette.textPrimary)
@@ -622,6 +669,135 @@ public struct InlineAIChatDrawerView: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("取消") { showPasteSheet = false }
+                }
+            }
+        }
+    }
+
+    private enum MessageBlockSegment: Identifiable {
+        case prose(id: Int, text: String)
+        case formula(id: Int, title: String, lines: [String])
+
+        var id: Int {
+            switch self {
+            case .prose(let id, _): return id
+            case .formula(let id, _, _): return id
+            }
+        }
+    }
+
+    private func parseMessageSegments(_ raw: String) -> [MessageBlockSegment] {
+        let allLines = raw.components(separatedBy: .newlines)
+        var segments: [MessageBlockSegment] = []
+        var proseBuffer: [String] = []
+        var formulaBuffer: [String] = []
+        var formulaTitle = "列式步骤"
+        var inFence = false
+        var segId = 0
+
+        func flushProse() {
+            let joined = proseBuffer.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+            if !joined.isEmpty {
+                segments.append(.prose(id: segId, text: joined))
+                segId += 1
+            }
+            proseBuffer.removeAll()
+        }
+
+        func flushFormula() {
+            let cleaned = formulaBuffer.filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
+            if !cleaned.isEmpty {
+                segments.append(.formula(id: segId, title: formulaTitle, lines: cleaned))
+                segId += 1
+            }
+            formulaBuffer.removeAll()
+            formulaTitle = "列式步骤"
+        }
+
+        let formulaPrefixes = ["列式：", "列式:", "算式：", "算式:", "公式：", "公式:", "代入：", "代入:", "直除：", "直除:"]
+
+        for line in allLines {
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
+            if trimmed.hasPrefix("```") {
+                if !inFence {
+                    flushProse()
+                    flushFormula()
+                    inFence = true
+                    let tag = trimmed.dropFirst(3).trimmingCharacters(in: .whitespaces).lowercased()
+                    formulaTitle = (tag.isEmpty || tag == "formula" || tag == "math") ? "列式步骤" : "列式步骤 · \(tag)"
+                } else {
+                    inFence = false
+                    flushFormula()
+                }
+                continue
+            }
+
+            if inFence {
+                formulaBuffer.append(line)
+                continue
+            }
+
+            if formulaPrefixes.contains(where: { trimmed.hasPrefix($0) }) {
+                flushProse()
+                formulaBuffer.append(trimmed)
+            } else {
+                if !formulaBuffer.isEmpty {
+                    flushFormula()
+                }
+                proseBuffer.append(line)
+            }
+        }
+        flushFormula()
+        flushProse()
+        return segments
+    }
+
+    @ViewBuilder
+    private func richMessageContentView(_ raw: String) -> some View {
+        let segments = parseMessageSegments(raw)
+        VStack(alignment: .leading, spacing: 8) {
+            ForEach(segments) { seg in
+                switch seg {
+                case .prose(_, let text):
+                    markdownTextView(text)
+                        .font(.system(size: 12.5))
+                        .foregroundColor(palette.textPrimary)
+                case .formula(_, let title, let lines):
+                    VStack(alignment: .leading, spacing: 5) {
+                        HStack(spacing: 5) {
+                            Image(systemName: "function")
+                                .font(.system(size: 10.5, weight: .bold))
+                                .foregroundColor(palette.activeBg)
+                            Text(title)
+                                .font(.system(size: 10.5, weight: .bold))
+                                .foregroundColor(palette.activeBg)
+                        }
+                        ForEach(Array(lines.enumerated()), id: \.offset) { _, fLine in
+                            Text(fLine)
+                                .font(.system(size: 12.5, weight: .semibold, design: .monospaced))
+                                .foregroundColor(palette.textPrimary)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 8)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(palette.muted)
+                    .cornerRadius(AppTheme.innerRadius)
+                    .overlay(
+                        HStack(spacing: 0) {
+                            Rectangle()
+                                .fill(palette.activeBg)
+                                .frame(width: 3.5)
+                            Spacer()
+                        }
+                        .clipShape(RoundedRectangle(cornerRadius: AppTheme.innerRadius))
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: AppTheme.innerRadius)
+                            .stroke(palette.border, lineWidth: 1)
+                    )
+                    .accessibilityIdentifier("formula_step_card")
                 }
             }
         }
