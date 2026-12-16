@@ -74,7 +74,7 @@ public struct ExamModeLaunchSheet: View {
                     )
                     modeOptionCard(
                         mode: .strictExam,
-                        icon: "lock.clock",
+                        icon: "hourglass",
                         subtitle: "严格限定考试时间，倒计时结束自动锁定交卷"
                     )
                     modeOptionCard(

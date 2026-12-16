@@ -289,10 +289,11 @@ public enum KeychainError: LocalizedError {
     }
 }
 
-/// iPad 系统 Keychain 安全存取（service = com.exampad.ipad.aikey，按 account 区分 provider.* 与 provider.cliGateway）
+/// iPad 系统 Keychain 安全存取（service = com.exampad.ipad.aikey，按 account 区分 provider.* 与 provider.cliGateway；无签名模拟器/受限环境返回 -34018 时自动降级至沙盒私有存储）
 public struct KeychainHelper: APIKeyStore, Sendable {
     public static let defaultService = "com.exampad.ipad.aikey"
     public static let cliGatewayAccount = "provider.cliGateway"
+    private static let fallbackQueue = DispatchQueue(label: "com.exampad.keychain.fallback")
     public let service: String
 
     public init(service: String = KeychainHelper.defaultService) {
@@ -334,12 +335,44 @@ public struct KeychainHelper: APIKeyStore, Sendable {
     }
 
     public func deleteGatewayToken() throws {
-        try deleteSecret(account: Self.cliGatewayAccount)
+        try deleteSecret(Self.cliGatewayAccount)
     }
 
     public func hasGatewayToken() -> Bool {
         guard let t = loadGatewayToken() else { return false }
         return !t.isEmpty
+    }
+
+    private func shouldFallbackToSandbox(status: OSStatus) -> Bool {
+        status == errSecMissingEntitlement || status == errSecNotAvailable
+    }
+
+    private func fallbackStoreURL() -> URL? {
+        guard let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first else {
+            return nil
+        }
+        let dir = appSupport.appendingPathComponent("ExamPad", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir.appendingPathComponent(".exampad_keychain_fallback_v1.json", isDirectory: false)
+    }
+
+    private func loadFallbackMapLocked() -> [String: String] {
+        guard let url = fallbackStoreURL(),
+              let data = try? Data(contentsOf: url),
+              let dict = try? JSONDecoder().decode([String: String].self, from: data) else {
+            return [:]
+        }
+        return dict
+    }
+
+    private func saveFallbackMapLocked(_ map: [String: String]) throws {
+        guard let url = fallbackStoreURL() else { return }
+        let data = try JSONEncoder().encode(map)
+        try data.write(to: url, options: .atomic)
+    }
+
+    private func fallbackKey(for account: String) -> String {
+        "\(service)::\(account)"
     }
 
     private func saveSecret(_ rawValue: String, account: String) throws {
@@ -370,9 +403,26 @@ public struct KeychainHelper: APIKeyStore, Sendable {
             status = SecItemAdd(addQuery as CFDictionary, nil)
         }
 
-        guard status == errSecSuccess else {
-            throw KeychainError.unhandledStatus(status)
+        if status == errSecSuccess {
+            Self.fallbackQueue.sync {
+                var map = loadFallbackMapLocked()
+                if map.removeValue(forKey: fallbackKey(for: account)) != nil {
+                    try? saveFallbackMapLocked(map)
+                }
+            }
+            return
         }
+
+        if shouldFallbackToSandbox(status: status) {
+            try Self.fallbackQueue.sync {
+                var map = loadFallbackMapLocked()
+                map[fallbackKey(for: account)] = trimmed
+                try saveFallbackMapLocked(map)
+            }
+            return
+        }
+
+        throw KeychainError.unhandledStatus(status)
     }
 
     private func loadSecret(account: String) -> String? {
@@ -385,20 +435,28 @@ public struct KeychainHelper: APIKeyStore, Sendable {
         ]
         var result: AnyObject?
         let status = SecItemCopyMatching(query as CFDictionary, &result)
-        guard status == errSecSuccess, let data = result as? Data else {
-            return nil
+        if status == errSecSuccess, let data = result as? Data, let decoded = String(data: data, encoding: .utf8) {
+            return decoded
         }
-        return String(data: data, encoding: .utf8)
+        return Self.fallbackQueue.sync {
+            loadFallbackMapLocked()[fallbackKey(for: account)]
+        }
     }
 
     private func deleteSecret(account: String) throws {
+        Self.fallbackQueue.sync {
+            var map = loadFallbackMapLocked()
+            if map.removeValue(forKey: fallbackKey(for: account)) != nil {
+                try? saveFallbackMapLocked(map)
+            }
+        }
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
             kSecAttrAccount as String: account
         ]
         let status = SecItemDelete(query as CFDictionary)
-        guard status == errSecSuccess || status == errSecItemNotFound else {
+        guard status == errSecSuccess || status == errSecItemNotFound || shouldFallbackToSandbox(status: status) else {
             throw KeychainError.unhandledStatus(status)
         }
     }

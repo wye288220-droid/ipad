@@ -91,6 +91,14 @@ final class V19RealDeviceFixesTests: XCTestCase {
 
         XCTAssertTrue(AIReviewService.isMultimodalUnsupportedError(statusCode: 400, errorText: "invalid_type: expected string, got array"))
         XCTAssertTrue(AIReviewService.isMultimodalUnsupportedError(statusCode: 422, errorText: "Failed to deserialize image_url"))
+
+        // KeychainHelper 在无签名测试环境 (-34018) 下也应能完整保存、读取、判重和清除 DeepSeek 密钥
+        let realHelper = KeychainHelper(service: "com.exampad.ipad.v19test.\(UUID().uuidString)")
+        try realHelper.saveKey("sk-v19-sandbox-key", for: .deepseek)
+        XCTAssertTrue(realHelper.hasKey(for: .deepseek))
+        XCTAssertEqual(realHelper.loadKey(for: .deepseek), "sk-v19-sandbox-key")
+        try realHelper.deleteKey(for: .deepseek)
+        XCTAssertFalse(realHelper.hasKey(for: .deepseek))
     }
 
     // 2. 中途退出自动暂停计时、恢复后不计入离场壁钟时长、重新落笔自动续计

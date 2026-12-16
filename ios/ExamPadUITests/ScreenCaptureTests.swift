@@ -16,6 +16,10 @@ final class ScreenCaptureTests: XCTestCase {
 
         let launchModal = darkApp.otherElements["exam_mode_launch_sheet"].firstMatch
         XCTAssertTrue(launchModal.waitForExistence(timeout: 20), "黑夜模式进入新 PDF 未弹出三模式选择弹窗")
+        let strictCard = darkApp.buttons["launch_mode_card_strict_exam"].firstMatch
+        if strictCard.waitForExistence(timeout: 5) {
+            strictCard.tap()
+        }
         let startBtn = darkApp.buttons["launch_mode_start_btn"].firstMatch
         XCTAssertTrue(startBtn.waitForExistence(timeout: 8), "三模式弹窗缺少「开始做题」按钮")
         Thread.sleep(forTimeInterval: 1.0)
@@ -69,8 +73,10 @@ final class ScreenCaptureTests: XCTestCase {
         // 4. 点击「保存 API 配置」后自动高亮「当前通道：API 直连」与状态徽章（04_v19_api_direct_auto_enabled.jpg）
         let saveApiBtn = app.buttons["save_api_config_btn"].firstMatch
         XCTAssertTrue(saveApiBtn.waitForExistence(timeout: 10), "「保存 API 配置」按钮未出现")
-        if !saveApiBtn.isHittable {
+        var scrollAttempts = 0
+        while !saveApiBtn.isHittable && scrollAttempts < 3 {
             app.scrollViews.firstMatch.swipeUp(velocity: .slow)
+            scrollAttempts += 1
         }
         saveApiBtn.tap()
 
