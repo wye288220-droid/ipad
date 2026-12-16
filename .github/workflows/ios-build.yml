@@ -267,3 +267,4 @@ jobs:
           gh issue create \
             --title "CI Build #${{ github.run_number }} (${{ job.status }}) [${{ github.sha }}]" \
             --body-file build/report.md || true
+# retry macos-15 runner acquisition after queue capacity timeout
