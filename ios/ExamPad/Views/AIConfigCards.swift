@@ -205,7 +205,7 @@ public struct AIConfigEditorView: View {
                     .background(palette.muted)
                     .cornerRadius(AppTheme.innerRadius)
                     .overlay(RoundedRectangle(cornerRadius: AppTheme.innerRadius).stroke(palette.border, lineWidth: 1))
-                    .accessibilityIdentifier("api_key_input")
+                    .accessibilityIdentifier("cli_gateway_token_input")
 
                     if gatewayTokenSaved {
                         Button("清除") {
@@ -239,7 +239,7 @@ public struct AIConfigEditorView: View {
                         .overlay(RoundedRectangle(cornerRadius: AppTheme.innerRadius).stroke(active ? Color.clear : palette.border, lineWidth: 1))
                 }
                 .buttonStyle(.plain)
-                .accessibilityIdentifier("save_api_config_btn")
+                .accessibilityIdentifier("save_gateway_config_btn")
 
                 Button {
                     testGatewayHealth()
@@ -252,10 +252,10 @@ public struct AIConfigEditorView: View {
                         .background(palette.muted)
                         .cornerRadius(AppTheme.innerRadius)
                         .overlay(RoundedRectangle(cornerRadius: AppTheme.innerRadius).stroke(palette.border, lineWidth: 1))
-                    .accessibilityIdentifier("api_key_input")
                 }
                 .buttonStyle(.plain)
                 .disabled(isTestingGateway)
+                .accessibilityIdentifier("test_gateway_health_btn")
             }
         }
         .padding(10)
@@ -370,7 +370,6 @@ public struct AIConfigEditorView: View {
                         .background(palette.muted)
                         .cornerRadius(AppTheme.innerRadius)
                         .overlay(RoundedRectangle(cornerRadius: AppTheme.innerRadius).stroke(palette.border, lineWidth: 1))
-                    .accessibilityIdentifier("api_key_input")
                         .accessibilityIdentifier("api_model_input")
 
                     Button {
@@ -535,10 +534,10 @@ public struct AIConfigEditorView: View {
                         .background(palette.muted)
                         .cornerRadius(AppTheme.innerRadius)
                         .overlay(RoundedRectangle(cornerRadius: AppTheme.innerRadius).stroke(palette.border, lineWidth: 1))
-                    .accessibilityIdentifier("api_key_input")
                 }
                 .buttonStyle(.plain)
                 .disabled(isTestingConnection)
+                .accessibilityIdentifier("test_api_connection_btn")
             }
         }
         .padding(10)
