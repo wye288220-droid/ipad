@@ -373,6 +373,8 @@ public struct SessionMeta: Codable, Equatable, Sendable {
     public let layoutMap: [LayoutBlock]
     public let strokeStyles: [String: StrokeStyleMeta]
     public let syncState: String
+    public let accumulatedActiveMs: Int64?
+    public let isPaused: Bool?
 
     public init(
         schemaVersion: Int = 1,
@@ -386,7 +388,9 @@ public struct SessionMeta: Codable, Equatable, Sendable {
         paperTitle: String?,
         layoutMap: [LayoutBlock],
         strokeStyles: [String: StrokeStyleMeta],
-        syncState: String = "local_only"
+        syncState: String = "local_only",
+        accumulatedActiveMs: Int64? = nil,
+        isPaused: Bool? = nil
     ) {
         self.schemaVersion = schemaVersion
         self.sessionId = sessionId
@@ -400,12 +404,15 @@ public struct SessionMeta: Codable, Equatable, Sendable {
         self.layoutMap = layoutMap
         self.strokeStyles = strokeStyles
         self.syncState = syncState
+        self.accumulatedActiveMs = accumulatedActiveMs
+        self.isPaused = isPaused
     }
 
     private enum CodingKeys: String, CodingKey {
         case schemaVersion, sessionId, mode, answerInputMode
         case startTs, endTs, timeLimitMs
         case paperHash, paperTitle, layoutMap, strokeStyles, syncState
+        case accumulatedActiveMs, isPaused
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -422,5 +429,7 @@ public struct SessionMeta: Codable, Equatable, Sendable {
         try c.encode(layoutMap, forKey: .layoutMap)
         try c.encode(strokeStyles, forKey: .strokeStyles)
         try c.encode(syncState, forKey: .syncState)
+        if let accumulatedActiveMs { try c.encode(accumulatedActiveMs, forKey: .accumulatedActiveMs) }
+        if let isPaused { try c.encode(isPaused, forKey: .isPaused) }
     }
 }
