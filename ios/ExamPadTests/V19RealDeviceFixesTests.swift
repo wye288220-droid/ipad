@@ -149,7 +149,7 @@ final class V19RealDeviceFixesTests: XCTestCase {
     func testReopeningSubmittedPaperPreservesPreviousSessionRecord() throws {
         let tmpDir = FileManager.default.temporaryDirectory.appendingPathComponent("v19_lib_\(UUID().uuidString)", isDirectory: true)
         defer { try? FileManager.default.removeItem(at: tmpDir) }
-        let library = PaperLibrary(directoryURL: tmpDir)
+        let library = PaperLibrary(baseURL: tmpDir)
 
         let pdfData = MockExamPDFGenerator.generateMockPaperData()
         let imported = try library.importPaper(pdfData: pdfData, title: "2026 真题模拟卷.pdf", pageCount: 3)
@@ -172,7 +172,7 @@ final class V19RealDeviceFixesTests: XCTestCase {
             style: PenSlot.bold.defaultStyle(boldColorHex: "#1d4ed8")
         )
         clock.advance(25_000)
-        _ = store.end(reason: .manual)
+        _ = store.end(reason: EndReason.manual)
         try library.saveSessionSnapshot(store.makeSnapshot())
         library.reload()
 
@@ -180,7 +180,9 @@ final class V19RealDeviceFixesTests: XCTestCase {
         let matching = library.sessions
             .filter { $0.paperHash == imported.record.paperHash }
             .sorted { $0.updatedAt > $1.updatedAt }
-        let target = try XCTUnwrap(matching.first(where: { $0.endTs == nil }) ?? matching.first(where: { $0.endTs != nil }))
+        let unfinished = matching.first(where: { $0.endTs == nil })
+        let finished = matching.first(where: { $0.endTs != nil })
+        let target = try XCTUnwrap(unfinished ?? finished)
         let snap = try XCTUnwrap(library.loadSessionSnapshot(sessionId: target.sessionId))
 
         let reopenedStore = SessionStore()
