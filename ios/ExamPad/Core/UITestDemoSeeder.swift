@@ -16,21 +16,34 @@ public enum UITestDemoSeeder {
         now: Date = Date()
     ) {
         let args = ProcessInfo.processInfo.arguments
+        let isV19 = args.contains("-UITestV19SeedDemo") || args.contains("-UITestV19DarkLaunchModal")
         let isV18 = args.contains("-UITestV18SeedDemo")
         let isV17 = args.contains("-UITestV17SeedDemo")
         let isV16 = args.contains("-UITestV16SeedDemo")
         let isV15 = args.contains("-UITestV15SeedDemo")
         let isV14 = args.contains("-UITestV14SeedDemo")
         let isV13 = args.contains("-UITestV13SeedDemo")
-        guard isV18 || isV17 || isV16 || isV15 || isV14 || isV13 else { return }
+        guard isV19 || isV18 || isV17 || isV16 || isV15 || isV14 || isV13 else { return }
         guard !hasSeededInProcess else { return }
         hasSeededInProcess = true
 
-        if isV14 || isV15 || isV16 || isV17 || isV18 {
-            themeSettings?.theme = .light
+        if isV14 || isV15 || isV16 || isV17 || isV18 || isV19 {
+            themeSettings?.theme = args.contains("-UITestV19DarkLaunchModal") ? .dark : .light
             PencilOnlySettings.setEnabled(true)
         }
-        if isV18 {
+        if isV19 {
+            PenNibStyle.pen.save()
+            // 初始设为 cliGateway，但钥匙串预先存有 DeepSeek Key，用于在 UI 截屏中实证点击「保存 API 配置」后自动切为 API 直连
+            try? KeychainHelper().saveKey("sk-uitest-v19-deepseek-demo", for: .deepseek)
+            let v19Config = AIReviewConfig(
+                preferredMode: .cliGateway,
+                apiProvider: .deepseek,
+                baseURL: AIAPIProvider.deepseek.defaultBaseURL,
+                model: "deepseek-chat",
+                recentCustomModels: [AIAPIProvider.deepseek.rawValue: ["deepseek-chat", "deepseek-reasoner"]]
+            )
+            v19Config.save()
+        } else if isV18 {
             PenNibStyle.pen.save()
             let v18Config = AIReviewConfig(
                 preferredMode: .apiDirect,
@@ -75,7 +88,7 @@ public enum UITestDemoSeeder {
             now: now
         )
 
-        if isV16 || isV17 || isV18 {
+        if isV16 || isV17 || isV18 || isV19 {
             seedV16GradingAndSpacedReview(
                 loadedMock: loadedMock,
                 answerKeyStore: answerKeyStore,
@@ -84,7 +97,7 @@ public enum UITestDemoSeeder {
             )
         }
 
-        if isV17 || isV18 {
+        if isV17 || isV18 || isV19 {
             seedV17TypeMasteryAndVoice(
                 loadedMock: loadedMock,
                 memoryStore: memoryStore,
@@ -251,7 +264,7 @@ public enum UITestDemoSeeder {
         now: Date
     ) {
         if memoryStore.ledger.isEmpty {
-            try? memoryStore.saveUserCustomNotes("1. 资料分析比重差先看方向再算数值，首位接近再精算。\n2. 数量关系优先设最小公倍数，少列高次方程。\n3. 判断推理注意因果倒置与偷换概念。")
+            try? memoryStore.saveUserCustomNotes("1. 资料分析比重差先看方向再算数值，首位接近才精算。\n2. 数量关系优先设最小公倍数，少列高次方程。\n3. 判断推理注意因果倒置与偷换概念。")
 
             let cal = StudyDashboardMetrics.defaultCalendar
             let todayStart = cal.startOfDay(for: now)
@@ -358,16 +371,27 @@ public enum UITestDemoSeeder {
             _ = try? memoryStore.appendTurn(
                 threadId: t.id,
                 role: .user,
-                content: "【思路路径对照】我口述一下刚才的做题顺序：先看了表格 2025 年高技术产业利润率 16.4%、2024 年 15.7%，算出差值 0.7%，但写到末尾不确定谁比谁高，擦改了两遍还是错选成了上升。",
-                channelLabel: "CLI 网关",
-                modelLabel: "codex"
+                content: "🎙 帮我讲一下第 1 题怎么列式子算最快？",
+                channelLabel: "API 直连",
+                modelLabel: "deepseek-chat"
             )
             _ = try? memoryStore.appendTurn(
                 threadId: t.id,
                 role: .assistant,
-                content: "1. **思路与笔迹偏差对照**：蓝笔阶段 16.4% - 15.7% 计算正确，但红笔在选项框前停笔 18s 并擦改两次，根因是未把时间基准「2024 比 2025」标到表格旁。\n2. **最短正确路径**：先标 `24 → 25 (+0.7%)`，题问 2024 相对 2025 直接取逆箭头 **下降 0.7 个百分点（选 B）**。\n3. **避坑口诀**：年份箭头写纸边，逆向提问反着选。",
-                channelLabel: "CLI 网关",
-                modelLabel: "codex"
+                content: """
+                结合左侧第 1 题 PDF 材料与你的蓝→红手写草稿：你在草稿区先写出 `16.4% - 15.7%` 方向找对，但在选项框前犹豫停顿。
+
+                ```formula
+                列式：2024年比重 = 2025年比重 - 两期比重变化量
+                代入：2025年 = 16.4%，2024年(上年同期) = 15.7%
+                差值：15.7% - 16.4% = -0.7%（下降 0.7 个百分点）
+                答案：B. 下降 0.7 个百分点
+                ```
+
+                **防错要点**：题干问「2024 年与 2025 年相比」，以 2025 年为基期，15.7% < 16.4% 直接锁定 **下降 0.7 个百分点**。
+                """,
+                channelLabel: "API 直连",
+                modelLabel: "deepseek-chat"
             )
         }
     }
