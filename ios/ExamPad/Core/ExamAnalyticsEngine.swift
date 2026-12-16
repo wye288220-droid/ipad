@@ -117,7 +117,8 @@ public enum ExamAnalyticsEngine {
         questionIds: [String],
         scope: AIReviewScope = .fullSession,
         pauseThresholdSec: Int = 30,
-        referenceNowTs: Int64? = nil
+        referenceNowTs: Int64? = nil,
+        questionAnchors: [PDFQuestionAnchor] = []
     ) -> ExamAnalyticsSummary {
         let replayed = SessionStore.replayEvents(events)
         let thresholdMs = Int64(max(5, pauseThresholdSec)) * 1000
@@ -132,13 +133,15 @@ public enum ExamAnalyticsEngine {
             referenceNowTs: referenceNowTs
         )
 
-        // 2. 构建笔迹档案与所属题号索引
+        // 2. 构建笔迹档案与所属题号索引（优先使用空间 PDFQuestionAnchor 锚定真实题号）
         var strokeOriginQuestion: [String: String] = [:]
         var allStrokeItems: [AnalyticsStrokeItem] = []
 
         for ev in events {
             if case .strokeAdd(let sid, let sTs, let eTs, let layer, let samples) = ev.payload {
-                if let q = ev.activeQuestionId {
+                let resolvedQid = PDFQuestionLocator.resolveQuestionAnchor(forSamples: samples, anchors: questionAnchors)?.questionId
+                    ?? ev.activeQuestionId
+                if let q = resolvedQid {
                     strokeOriginQuestion[sid] = q
                 }
                 let isActive = replayed.activeStrokeSet.contains(sid)
@@ -147,7 +150,7 @@ public enum ExamAnalyticsEngine {
                 allStrokeItems.append(AnalyticsStrokeItem(
                     strokeId: sid,
                     eventId: ev.eventId,
-                    questionId: ev.activeQuestionId,
+                    questionId: resolvedQid,
                     startTs: sTs,
                     endTs: eTs,
                     layer: layer,
@@ -201,11 +204,15 @@ public enum ExamAnalyticsEngine {
                     }
                 }
                 let (rx1, ry1, rx2, ry2) = CanvasCoords.normalizeRect(rect)
+                let eraseCgRect = CGRect(x: rx1, y: ry1, width: max(1, rx2 - rx1), height: max(1, ry2 - ry1))
+                let eraseQid = PDFQuestionLocator.resolveQuestionAnchor(forRect: eraseCgRect, anchors: questionAnchors)?.questionId
+                    ?? erasedIds.compactMap({ strokeOriginQuestion[$0] }).first
+                    ?? ev.activeQuestionId
                 erasesInScope.append(AnalyticsEraseItem(
                     eventId: ev.eventId,
                     eraseId: eraseId,
                     ts: ev.ts,
-                    questionId: ev.activeQuestionId,
+                    questionId: eraseQid,
                     rect: [rx1, ry1, rx2, ry2],
                     erasedStrokeIds: erasedIds
                 ))
@@ -618,11 +625,32 @@ public enum ExamAnalyticsEngine {
         }
 
         lines.append("")
-        lines.append("### 请严格按以下「题型优先」结构输出简明诊断结论")
+        lines.append("### 请严格按以下「题型优先 + 独立列式步骤」结构输出清晰讲解")
         lines.append("- **【核心题型】**：明确写出 `模块 · 细粒度题型`（例如 `资料分析 · 两期比重差`、`数量关系 · 工程问题`）。")
+        lines.append("- **【列式步骤】**：凡涉及计算、推理或数据对比的题目，**必须使用独立 ```` ```formula ```` 代码块（或以 `列式：` 开头的独立行）逐行列出公式、代入数据、约分/截位直除过程与最终答案**，严禁把算式挤在长段落里。")
         lines.append("- **【母题特征与通用解法】**：说明 **最短正确解题路径**（识别特征 + 考场最少步数速算口诀）。")
-        lines.append("- **【思路与笔迹共性误区】**：做 **思路与实际笔迹偏差对照**，指出哪一步想对却算错、漏看材料条件或被干扰项诱导。")
-        lines.append("- **【同题型复测建议】**：提炼 1 条不超过 28 字的 **一句话避坑规则**，并给出下一轮同题型复测检索关键词。")
+        lines.append("- **【思路与笔迹共性误区】**：结合原题 PDF 与实际笔迹/停顿反应，指出哪一步想对却算错、漏看材料条件或被干扰项诱导。")
+        lines.append("- **【同题型复测建议】**：提炼 1 条不超过 28 字的 **一句话避坑规则**。")
         return lines.joined(separator: "\n")
+    }
+
+    /// v1.9 分屏对话强制系统提示词（PDF 题干结合笔迹 + 独立列式步骤块）
+    public static func buildFormulaReviewSystemPrompt(memoryContext: String) -> String {
+        let trimmedCtx = memoryContext.trimmingCharacters(in: .whitespacesAndNewlines)
+        var parts: [String] = []
+        parts.append("""
+        你是 ExamPad 考公行测专属复盘导师。请严格遵守以下教学输出规范：
+        1. 必须结合附带的 PDF 原题题干/材料与考生手写笔迹（蓝→紫→红时间顺序、停顿时长、涂改次数）做针对性点评，切勿脱离原题泛泛而谈。
+        2. 凡涉及数学计算、资料分析、数量关系或逻辑推导的题目，必须使用独立「列式步骤」块（用 ```formula 代码块包裹，或以 `列式：` / `代入：` / `直除：` 开头的独立行）逐行列出：
+           - 核心公式
+           - 代入真实数据
+           - 约分 / 截位直除 / 百化分估算过程
+           - 最终答案与选项
+           严禁把算式和数字挤在长段落里。
+        """)
+        if !trimmedCtx.isEmpty {
+            parts.append("以下是独立保存在本地的跨 AI 长期学习记忆，请你直接承接分析（严禁重复索要已有背景）：\n\n\(trimmedCtx)")
+        }
+        return parts.joined(separator: "\n\n")
     }
 }
