@@ -205,6 +205,7 @@ public struct AIConfigEditorView: View {
                     .background(palette.muted)
                     .cornerRadius(AppTheme.innerRadius)
                     .overlay(RoundedRectangle(cornerRadius: AppTheme.innerRadius).stroke(palette.border, lineWidth: 1))
+                    .accessibilityIdentifier("api_key_input")
 
                     if gatewayTokenSaved {
                         Button("清除") {
@@ -238,6 +239,7 @@ public struct AIConfigEditorView: View {
                         .overlay(RoundedRectangle(cornerRadius: AppTheme.innerRadius).stroke(active ? Color.clear : palette.border, lineWidth: 1))
                 }
                 .buttonStyle(.plain)
+                .accessibilityIdentifier("save_api_config_btn")
 
                 Button {
                     testGatewayHealth()
@@ -250,6 +252,7 @@ public struct AIConfigEditorView: View {
                         .background(palette.muted)
                         .cornerRadius(AppTheme.innerRadius)
                         .overlay(RoundedRectangle(cornerRadius: AppTheme.innerRadius).stroke(palette.border, lineWidth: 1))
+                    .accessibilityIdentifier("api_key_input")
                 }
                 .buttonStyle(.plain)
                 .disabled(isTestingGateway)
@@ -290,13 +293,32 @@ public struct AIConfigEditorView: View {
                     .foregroundColor(palette.textPrimary)
                 Spacer()
                 if keySavedForCurrentProvider {
-                    Text("钥匙串已存 Key")
-                        .font(.system(size: 10.5, weight: .semibold))
-                        .foregroundColor(palette.activeFg)
-                        .padding(.horizontal, 7)
-                        .padding(.vertical, 3)
-                        .background(palette.activeBg)
-                        .cornerRadius(4)
+                    if config.preferredMode == .apiDirect {
+                        Text("通道已开启 · 已存 Key")
+                            .font(.system(size: 10.5, weight: .semibold))
+                            .foregroundColor(palette.activeFg)
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 3)
+                            .background(palette.activeBg)
+                            .cornerRadius(4)
+                            .accessibilityIdentifier("api_channel_active_badge")
+                    } else {
+                        Button {
+                            config.preferredMode = .apiDirect
+                            config.save()
+                            feedback = "已切换为当前通道：API 直连（\(config.apiProvider.label) · \(config.model)）"
+                        } label: {
+                            Text("已存 Key（点击切换为当前通道）")
+                                .font(.system(size: 10.5, weight: .semibold))
+                                .foregroundColor(palette.textPrimary)
+                                .padding(.horizontal, 7)
+                                .padding(.vertical, 3)
+                                .background(palette.muted)
+                                .cornerRadius(4)
+                                .overlay(RoundedRectangle(cornerRadius: 4).stroke(palette.activeBg, lineWidth: 1))
+                        }
+                        .buttonStyle(.plain)
+                    }
                 }
             }
 
@@ -348,6 +370,7 @@ public struct AIConfigEditorView: View {
                         .background(palette.muted)
                         .cornerRadius(AppTheme.innerRadius)
                         .overlay(RoundedRectangle(cornerRadius: AppTheme.innerRadius).stroke(palette.border, lineWidth: 1))
+                    .accessibilityIdentifier("api_key_input")
                         .accessibilityIdentifier("api_model_input")
 
                     Button {
@@ -468,6 +491,7 @@ public struct AIConfigEditorView: View {
                     .background(palette.muted)
                     .cornerRadius(AppTheme.innerRadius)
                     .overlay(RoundedRectangle(cornerRadius: AppTheme.innerRadius).stroke(palette.border, lineWidth: 1))
+                    .accessibilityIdentifier("api_key_input")
 
                     if keySavedForCurrentProvider {
                         Button("清除") {
@@ -498,6 +522,7 @@ public struct AIConfigEditorView: View {
                         .overlay(RoundedRectangle(cornerRadius: AppTheme.innerRadius).stroke(active ? Color.clear : palette.border, lineWidth: 1))
                 }
                 .buttonStyle(.plain)
+                .accessibilityIdentifier("save_api_config_btn")
 
                 Button {
                     testAPIConnection()
@@ -510,6 +535,7 @@ public struct AIConfigEditorView: View {
                         .background(palette.muted)
                         .cornerRadius(AppTheme.innerRadius)
                         .overlay(RoundedRectangle(cornerRadius: AppTheme.innerRadius).stroke(palette.border, lineWidth: 1))
+                    .accessibilityIdentifier("api_key_input")
                 }
                 .buttonStyle(.plain)
                 .disabled(isTestingConnection)
@@ -619,10 +645,10 @@ public struct AIConfigEditorView: View {
     }
 
     private func fetchLatestModels() {
-        config.save()
         let draft = apiKeyDraft.trimmingCharacters(in: .whitespacesAndNewlines)
         let activeKey = draft.isEmpty ? (keychain.loadKey(for: config.apiProvider) ?? "") : draft
         guard !activeKey.isEmpty else {
+            config.save()
             modelFetchMessage = "未配置 \(config.apiProvider.label) API Key，请先输入后再拉取模型（仍可直接手填模型名）"
             return
         }
@@ -631,6 +657,7 @@ public struct AIConfigEditorView: View {
             apiKeyDraft = ""
             keySavedForCurrentProvider = keychain.hasKey(for: config.apiProvider)
         }
+        _ = config.activateAPIDirectIfKeyAvailable(hasKey: true)
 
         isFetchingModels = true
         modelFetchMessage = nil
@@ -640,7 +667,7 @@ public struct AIConfigEditorView: View {
                 let models = try await service.fetchAvailableModels(config: cfgSnapshot, apiKey: activeKey)
                 fetchedModels = models
                 modelFilterText = ""
-                modelFetchMessage = "已在线拉取到 \(models.count) 个可用模型，点击胶囊即可填入"
+                modelFetchMessage = "已开启 API 直连并拉取到 \(models.count) 个可用模型，点击胶囊即可填入"
             } catch {
                 modelFetchMessage = "拉取模型失败：\(error.localizedDescription)（仍可上方自由手填模型）"
             }
@@ -698,7 +725,6 @@ public struct AIConfigEditorView: View {
     }
 
     private func saveConfiguration() {
-        config.save()
         let trimmedKey = apiKeyDraft.trimmingCharacters(in: .whitespacesAndNewlines)
         do {
             if !trimmedKey.isEmpty {
@@ -706,7 +732,12 @@ public struct AIConfigEditorView: View {
                 apiKeyDraft = ""
             }
             keySavedForCurrentProvider = keychain.hasKey(for: config.apiProvider)
-            feedback = "API 配置已保存" + (keySavedForCurrentProvider ? "（密钥已安全存入系统钥匙串）" : "")
+            if config.activateAPIDirectIfKeyAvailable(hasKey: keySavedForCurrentProvider) {
+                feedback = "API 配置已保存并已开启 API 直连通道（\(config.apiProvider.label) · \(config.model)）"
+            } else {
+                config.save()
+                feedback = "API 配置已保存（暂未填写 API Key，输入 Key 后将自动开启 API 直连通道）"
+            }
         } catch {
             feedback = "保存密钥失败：\(error.localizedDescription)"
         }
@@ -724,10 +755,10 @@ public struct AIConfigEditorView: View {
     }
 
     private func testAPIConnection() {
-        config.save()
         let draft = apiKeyDraft.trimmingCharacters(in: .whitespacesAndNewlines)
         let activeKey = draft.isEmpty ? (keychain.loadKey(for: config.apiProvider) ?? "") : draft
         guard !activeKey.isEmpty else {
+            config.save()
             feedback = "未配置 API Key，请先输入后再测试"
             return
         }
@@ -736,13 +767,15 @@ public struct AIConfigEditorView: View {
             apiKeyDraft = ""
             keySavedForCurrentProvider = keychain.hasKey(for: config.apiProvider)
         }
+        _ = config.activateAPIDirectIfKeyAvailable(hasKey: true)
 
         isTestingConnection = true
         feedback = nil
+        let cfgSnapshot = config
         Task { @MainActor in
             do {
-                let reply = try await service.testConnection(config: config, apiKey: activeKey)
-                feedback = "连接成功：\(reply)"
+                let reply = try await service.testConnection(config: cfgSnapshot, apiKey: activeKey)
+                feedback = "连接成功（已开启 API 直连 · \(cfgSnapshot.apiProvider.label)）：\(reply)"
             } catch {
                 feedback = "连接失败：\(error.localizedDescription)"
             }
