@@ -110,11 +110,14 @@ public enum StrokeOverlayRenderer {
             }
             let pagePauses = allPauses.filter { $0.point.y >= bandYMin && $0.point.y <= bandYMax }
             let pageAnchors = questionAnchors.filter { $0.pageIndex == slice.block.pageIndex }
+            let visiblePoints: [CGPoint] = pageStrokes.flatMap(\.samples).map { CGPoint(x: $0.x, y: $0.y) }
+                + pageHotspots.map { CGPoint(x: $0.cgRect.midX, y: $0.cgRect.midY) }
+                + pagePauses.map(\.point)
             let pageSteps = sceneSteps.filter { st in
-                if let pIdx = st.pageIndex {
-                    return pIdx == slice.block.pageIndex
-                }
-                return st.anchorPoint.y >= bandYMin && st.anchorPoint.y <= bandYMax
+                let onThisPage = st.pageIndex.map { $0 == slice.block.pageIndex }
+                    ?? (st.anchorPoint.y >= bandYMin && st.anchorPoint.y <= bandYMax)
+                guard onThisPage else { return false }
+                return visiblePoints.contains { hypot($0.x - st.anchorPoint.x, $0.y - st.anchorPoint.y) <= 150.0 }
             }
 
             if let rendered = renderSingleSlice(
@@ -231,7 +234,6 @@ public enum StrokeOverlayRenderer {
         return paper.slices.first.map { [$0] } ?? []
     }
 
-    /// 对反复涂改重灾题生成「涂改前 vs 最终」左右对比图 JPEG（解决多次擦写叠成一团难以看清的问题）
     public static func renderBeforeAfterReworkStrip(
         paper: LoadedPDFPaper?,
         summary: ExamAnalyticsSummary,
@@ -349,6 +351,9 @@ public enum StrokeOverlayRenderer {
 
         let activeN = strokes.filter { !$0.isErased && !$0.isUndone }.count
         let erasedN = strokes.filter { $0.isErased && !$0.isUndone }.count
+        let pageActive = strokes.filter { !$0.isErased && !$0.isUndone }
+        let pageMinTs = pageActive.map(\.startTs).min() ?? minActiveTs
+        let pageMaxTs = pageActive.map(\.startTs).max() ?? pageMinTs
         let topBanner: String? = includeTopHeaderBar
             ? "第 \(slice.block.pageIndex) 页 · ①②③ 对应剧本动作 · 写 \(activeN) 笔 · 涂改 \(erasedN) 笔 · 长停顿 \(pauses.count) 次"
             : nil
@@ -362,8 +367,8 @@ public enum StrokeOverlayRenderer {
             pauses: pauses,
             anchors: anchors,
             sceneSteps: sceneSteps,
-            minActiveTs: minActiveTs,
-            maxActiveTs: maxActiveTs,
+            minActiveTs: pageMinTs,
+            maxActiveTs: pageMaxTs,
             legendTitle: "第 \(slice.block.pageIndex) 页",
             topInfoBanner: topBanner
         ) else {
@@ -394,7 +399,7 @@ public enum StrokeOverlayRenderer {
         legendTitle: String,
         topInfoBanner: String?
     ) -> (image: UIImage, jpegData: Data)? {
-        let topHeaderReserve: CGFloat = topInfoBanner != nil ? 30.0 : 0.0
+        let topHeaderReserve: CGFloat = topInfoBanner != nil ? 42.0 : 0.0
         let longEdge = max(renderCanvasRect.width, renderCanvasRect.height + topHeaderReserve)
         let renderScale = min(2.0, maxLongEdgePx / max(1.0, longEdge))
         let pixelW = max(1, (renderCanvasRect.width * renderScale).rounded())
@@ -503,6 +508,7 @@ public enum StrokeOverlayRenderer {
             cg.restoreGState()
 
             // 5. 反复擦除热区红虚线框与 涂改 N 笔 徽标
+            var placedBadgeRects: [CGRect] = []
             for hs in hotspots {
                 let r = hs.cgRect.insetBy(dx: -4, dy: -4)
                 cg.saveGState()
@@ -514,18 +520,31 @@ public enum StrokeOverlayRenderer {
                 cg.stroke(r)
                 cg.restoreGState()
 
+                let origin = CGPoint(x: r.minX, y: max(renderCanvasRect.minY + 4, r.minY - 18))
                 drawBadge(
                     text: "涂改 \(hs.count) 笔",
-                    at: CGPoint(x: r.minX, y: max(renderCanvasRect.minY + 4, r.minY - 18)),
+                    at: origin,
                     fillColor: UIColor(hex: "#DC2626"),
                     in: cg
                 )
+                placedBadgeRects.append(CGRect(x: origin.x, y: origin.y, width: 68, height: 18))
             }
 
-            // 5.5 长停顿秒数高对比度橙红气泡（避让末笔落点右侧/上方）
+            // 5.5 长停顿秒数高对比度橙红气泡（避让末笔落点右侧/上方并防重叠）
             for pause in pauses {
-                let px = min(renderCanvasRect.maxX - 76, max(renderCanvasRect.minX + 6, pause.point.x + 10))
-                let py = max(renderCanvasRect.minY + 4, min(renderCanvasRect.maxY - 22, pause.point.y - 20))
+                let px = min(renderCanvasRect.maxX - 76, max(renderCanvasRect.minX + 6, pause.point.x + 12))
+                var py = max(renderCanvasRect.minY + 4, min(renderCanvasRect.maxY - 22, pause.point.y - 22))
+                var box = CGRect(x: px, y: py, width: 64, height: 18)
+                for shift in [0.0, -22.0, 22.0, 44.0] {
+                    let candY = max(renderCanvasRect.minY + 4, min(renderCanvasRect.maxY - 22, py + shift))
+                    let candBox = CGRect(x: px, y: candY, width: 64, height: 18)
+                    if !placedBadgeRects.contains(where: { $0.intersects(candBox.insetBy(dx: -2, dy: -2)) }) {
+                        py = candY
+                        box = candBox
+                        break
+                    }
+                }
+                placedBadgeRects.append(box)
                 drawBadge(
                     text: "停 \(pause.durationSec)s",
                     at: CGPoint(x: px, y: py),
@@ -534,14 +553,32 @@ public enum StrokeOverlayRenderer {
                 )
             }
 
-            // 5.8 ①②③ 场景剧本步骤圆形高对比度角标（与 README_FOR_AI.md 时间轴 100% 对齐）
-            for step in sceneSteps where renderCanvasRect.insetBy(dx: -16, dy: -16).contains(step.anchorPoint) {
-                let sx = min(renderCanvasRect.maxX - 24, max(renderCanvasRect.minX + 6, step.anchorPoint.x - 16))
-                let sy = max(renderCanvasRect.minY + 6, min(renderCanvasRect.maxY - 24, step.anchorPoint.y - 10))
+            // 5.8 ①②③ 场景剧本步骤圆形高对比度角标（向空白处微偏防压字 + 碰撞错位 >= 24pt）
+            let visibleSteps = sceneSteps.filter { renderCanvasRect.insetBy(dx: -24, dy: -24).contains($0.anchorPoint) }
+            for (localIdx, step) in visibleSteps.enumerated() {
+                let displayNum = (visibleSteps.count == sceneSteps.count) ? step.stepIndex : (localIdx + 1)
+                let diameter: CGFloat = 22
+                let baseX = min(renderCanvasRect.maxX - diameter - 6, max(renderCanvasRect.minX + 6, step.anchorPoint.x - 24))
+                let baseY = max(renderCanvasRect.minY + 6, min(renderCanvasRect.maxY - diameter - 6, step.anchorPoint.y - 24))
+                var chosenOrigin = CGPoint(x: baseX, y: baseY)
+                let candidateOffsets: [(CGFloat, CGFloat)] = [
+                    (0, 0), (-26, 0), (0, -26), (0, 26), (26, 0),
+                    (-26, -26), (26, 26), (0, 52), (0, -52)
+                ]
+                for (dx, dy) in candidateOffsets {
+                    let cx = min(renderCanvasRect.maxX - diameter - 6, max(renderCanvasRect.minX + 6, baseX + dx))
+                    let cy = max(renderCanvasRect.minY + 6, min(renderCanvasRect.maxY - diameter - 6, baseY + dy))
+                    let candRect = CGRect(x: cx, y: cy, width: diameter, height: diameter)
+                    if !placedBadgeRects.contains(where: { $0.intersects(candRect.insetBy(dx: -3, dy: -3)) }) {
+                        chosenOrigin = CGPoint(x: cx, y: cy)
+                        break
+                    }
+                }
+                placedBadgeRects.append(CGRect(x: chosenOrigin.x, y: chosenOrigin.y, width: diameter, height: diameter))
                 drawStepCircleBadge(
-                    index: step.stepIndex,
+                    index: displayNum,
                     phase: step.phase,
-                    at: CGPoint(x: sx, y: sy),
+                    at: chosenOrigin,
                     in: cg
                 )
             }
@@ -606,7 +643,7 @@ public enum StrokeOverlayRenderer {
     }
 
     private static func drawStepCircleBadge(index: Int, phase: StoryboardPhase, at origin: CGPoint, in cg: CGContext) {
-        let diameter: CGFloat = 20
+        let diameter: CGFloat = 22
         let rect = CGRect(x: origin.x, y: origin.y, width: diameter, height: diameter)
         let bg: UIColor
         switch phase {
@@ -621,12 +658,12 @@ public enum StrokeOverlayRenderer {
         let circle = UIBezierPath(ovalIn: rect)
         circle.fill()
         UIColor.white.setStroke()
-        circle.lineWidth = 1.6
+        circle.lineWidth = 1.8
         circle.stroke()
 
         let text = "\(index)" as NSString
         let attrs: [NSAttributedString.Key: Any] = [
-            .font: UIFont.boldSystemFont(ofSize: 11),
+            .font: UIFont.boldSystemFont(ofSize: 12),
             .foregroundColor: UIColor.white
         ]
         let sz = text.size(withAttributes: attrs)
@@ -651,11 +688,11 @@ public enum StrokeOverlayRenderer {
     }
 
     private static func drawTopInfoBar(text: String, outputSize: CGSize, heightPx: CGFloat, in cg: CGContext) {
-        let barRect = CGRect(x: 0, y: 0, width: outputSize.width, height: max(24, heightPx))
+        let barRect = CGRect(x: 0, y: 0, width: outputSize.width, height: max(32, heightPx))
         UIColor(hex: "#18181B").setFill()
         cg.fill(barRect)
 
-        let fontSize = max(10.5, min(14.0, barRect.height * 0.44))
+        let fontSize = max(14.5, min(20.0, barRect.height * 0.48))
         let attrs: [NSAttributedString.Key: Any] = [
             .font: UIFont.systemFont(ofSize: fontSize, weight: .semibold),
             .foregroundColor: UIColor.white
