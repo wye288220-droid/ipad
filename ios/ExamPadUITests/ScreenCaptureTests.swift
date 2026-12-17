@@ -100,8 +100,8 @@ final class ScreenCaptureTests: XCTestCase {
         if kimiBtn.waitForExistence(timeout: 5) {
             kimiBtn.tap()
         }
-        let kimiLatestPill = app.buttons["kimi-latest"].firstMatch
-        XCTAssertTrue(kimiLatestPill.waitForExistence(timeout: 5), "切换 Kimi 后应优先展示 moonshot/kimi 快捷模型胶囊")
+        let kimiModelPill = app.buttons["kimi-k3.1-pro"].firstMatch
+        XCTAssertTrue(kimiModelPill.waitForExistence(timeout: 5), "切换 Kimi 后应优先展示 kimi-k3 系列快捷模型胶囊")
         XCTAssertTrue(app.buttons["cli_gateway_guide_btn"].waitForExistence(timeout: 5), "CLI 网关卡片缺少「连接指引」按钮")
         Thread.sleep(forTimeInterval: 1.0)
         try captureAndSave(name: "03_v20_live_docs_and_kimi_preset.jpg")
