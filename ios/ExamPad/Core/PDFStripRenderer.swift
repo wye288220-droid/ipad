@@ -75,7 +75,8 @@ public enum PDFStripRenderer {
         pdfData: Data,
         title: String,
         paperHash: String? = nil,
-        seamless: Bool = SeamlessMergeSettings.isEnabled()
+        seamless: Bool = SeamlessMergeSettings.isEnabled(),
+        pageRange: ClosedRange<Int>? = nil
     ) -> LoadedPDFPaper? {
         guard let document = PDFDocument(data: pdfData), document.pageCount > 0 else {
             return nil
@@ -84,7 +85,13 @@ public enum PDFStripRenderer {
         let resolvedHash = paperHash ?? PaperLibrary.sha256Hex(pdfData)
         var pageInputs: [PDFPageInput] = []
         let totalPages = document.pageCount
-        for idx in 0..<totalPages {
+        let startOneBased = max(1, pageRange?.lowerBound ?? 1)
+        let endOneBased = min(totalPages, pageRange?.upperBound ?? totalPages)
+        guard startOneBased <= endOneBased else {
+            return nil
+        }
+        let targetIndices = (startOneBased - 1)...(endOneBased - 1)
+        for idx in targetIndices {
             guard let page = document.page(at: idx) else { continue }
             let box = page.bounds(for: .mediaBox)
             let w = max(100.0, Double(box.width))
@@ -94,8 +101,8 @@ public enum PDFStripRenderer {
                 trims = detectSeamlessTrim(page: page, pageIndex: idx, totalPages: totalPages)
             } else {
                 trims = (
-                    idx > 0 ? min(24.0, h * 0.025) : 0.0,
-                    idx + 1 < totalPages ? min(24.0, h * 0.025) : 0.0
+                    idx > (startOneBased - 1) ? min(24.0, h * 0.025) : 0.0,
+                    idx < (endOneBased - 1) ? min(24.0, h * 0.025) : 0.0
                 )
             }
             pageInputs.append(PDFPageInput(
