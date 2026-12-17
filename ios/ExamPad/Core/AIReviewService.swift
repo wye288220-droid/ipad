@@ -90,12 +90,28 @@ public final class AIReviewService: Sendable {
             || leaf == "o4" || leaf.hasPrefix("o4-")
     }
 
+    public static func shouldOmitTemperature(for model: String) -> Bool {
+        if isReasoningModel(model) { return true }
+        let leaf = model.trimmingCharacters(in: .whitespacesAndNewlines)
+            .lowercased()
+            .split(separator: "/")
+            .last
+            .map(String.init) ?? ""
+        return leaf == "kimi-latest"
+            || leaf.hasPrefix("kimi-k2")
+            || leaf.hasPrefix("kimi-k3")
+            || leaf.hasPrefix("kimi-thinking")
+            || leaf == "gpt-5"
+            || leaf.hasPrefix("gpt-5-")
+    }
+
     public func buildMultiturnAPIRequest(
         config: AIReviewConfig,
         apiKey: String,
         messages: [[String: Any]],
         firstUserJpegImages: [Data],
-        timeoutSec: TimeInterval = 120
+        timeoutSec: TimeInterval = 120,
+        includeTemperature: Bool = true
     ) throws -> URLRequest {
         let cleanKey = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !cleanKey.isEmpty else {
@@ -122,7 +138,7 @@ public final class AIReviewService: Sendable {
                 "model": cleanModel,
                 "messages": apiMessages
             ]
-            if !Self.isReasoningModel(cleanModel) {
+            if includeTemperature && !Self.shouldOmitTemperature(for: cleanModel) {
                 dict["temperature"] = 0.2
             }
             bodyDict = dict
@@ -653,12 +669,30 @@ public final class AIReviewService: Sendable {
         return signals.contains { low.contains($0) }
     }
 
+    public static func isTemperatureUnsupportedError(statusCode: Int, errorText: String) -> Bool {
+        guard statusCode == 400 || statusCode == 422 else { return false }
+        let low = errorText.lowercased()
+        guard low.contains("temperature") else { return false }
+        let signals = [
+            "only 1",
+            "invalid",
+            "support",
+            "must be",
+            "cannot",
+            "not allowed",
+            "fixed",
+            "disallowed"
+        ]
+        return signals.contains { low.contains($0) }
+    }
+
     private func sendSingleAPIAttempt(
         config: AIReviewConfig,
         apiKey: String,
         messages: [[String: Any]],
         jpegImages: [Data],
-        timeoutSec: TimeInterval
+        timeoutSec: TimeInterval,
+        includeTemperature: Bool = true
     ) async throws -> (statusCode: Int, data: Data) {
         do {
             let request = try buildMultiturnAPIRequest(
@@ -666,7 +700,8 @@ public final class AIReviewService: Sendable {
                 apiKey: apiKey,
                 messages: messages,
                 firstUserJpegImages: jpegImages,
-                timeoutSec: timeoutSec
+                timeoutSec: timeoutSec,
+                includeTemperature: includeTemperature
             )
             let (data, http) = try await transport.send(request)
             return (http.statusCode, data)
@@ -685,48 +720,57 @@ public final class AIReviewService: Sendable {
         jpegImages: [Data],
         timeoutSec: TimeInterval
     ) async throws -> String {
-        let firstAttempt = try await sendSingleAPIAttempt(
-            config: config,
-            apiKey: apiKey,
-            messages: messages,
-            jpegImages: jpegImages,
-            timeoutSec: timeoutSec
-        )
+        var includeTemperature = true
+        var activeImages = jpegImages
+        var retriedWithoutTemperature = false
+        var usedTextFallback = false
 
-        if (200...299).contains(firstAttempt.statusCode) {
-            do {
-                return try parseResponseText(provider: config.apiProvider, data: firstAttempt.data)
-            } catch let err as AIReviewError {
-                throw sanitizeError(err, secret: apiKey)
-            }
-        }
-
-        let rawErrText = Self.extractErrorDetail(from: firstAttempt.data)
-        if !jpegImages.isEmpty,
-           (config.apiProvider == .deepseek || config.apiProvider == .openAICompatible),
-           Self.isMultimodalUnsupportedError(statusCode: firstAttempt.statusCode, errorText: rawErrText) {
-            let textOnlyAttempt = try await sendSingleAPIAttempt(
+        while true {
+            let attempt = try await sendSingleAPIAttempt(
                 config: config,
                 apiKey: apiKey,
                 messages: messages,
-                jpegImages: [],
-                timeoutSec: timeoutSec
+                jpegImages: activeImages,
+                timeoutSec: timeoutSec,
+                includeTemperature: includeTemperature
             )
-            if (200...299).contains(textOnlyAttempt.statusCode) {
+
+            if (200...299).contains(attempt.statusCode) {
                 do {
-                    let parsed = try parseResponseText(provider: config.apiProvider, data: textOnlyAttempt.data)
-                    return "（提示：当前模型暂不支持直接看图，已自动按完整题面文本与作答轨迹完成分析）\n\n\(parsed)"
+                    let parsed = try parseResponseText(provider: config.apiProvider, data: attempt.data)
+                    if usedTextFallback {
+                        return "（提示：当前模型暂不支持直接看图，已自动按完整题面文本与作答轨迹完成分析）\n\n\(parsed)"
+                    }
+                    return parsed
                 } catch let err as AIReviewError {
                     throw sanitizeError(err, secret: apiKey)
                 }
             }
-            let retryRawErr = Self.extractErrorDetail(from: textOnlyAttempt.data)
-            let masked = Self.redactSecrets(in: retryRawErr, secrets: [apiKey])
-            throw AIReviewError.httpError(statusCode: textOnlyAttempt.statusCode, message: masked)
-        }
 
-        let masked = Self.redactSecrets(in: rawErrText, secrets: [apiKey])
-        throw AIReviewError.httpError(statusCode: firstAttempt.statusCode, message: masked)
+            let rawErrText = Self.extractErrorDetail(from: attempt.data)
+            let isOpenAICompat = (config.apiProvider == .deepseek || config.apiProvider == .openAICompatible)
+
+            if isOpenAICompat,
+               includeTemperature,
+               !retriedWithoutTemperature,
+               Self.isTemperatureUnsupportedError(statusCode: attempt.statusCode, errorText: rawErrText) {
+                includeTemperature = false
+                retriedWithoutTemperature = true
+                continue
+            }
+
+            if isOpenAICompat,
+               !activeImages.isEmpty,
+               !usedTextFallback,
+               Self.isMultimodalUnsupportedError(statusCode: attempt.statusCode, errorText: rawErrText) {
+                activeImages = []
+                usedTextFallback = true
+                continue
+            }
+
+            let masked = Self.redactSecrets(in: rawErrText, secrets: [apiKey])
+            throw AIReviewError.httpError(statusCode: attempt.statusCode, message: masked)
+        }
     }
 
     private func performGatewayRequest(
