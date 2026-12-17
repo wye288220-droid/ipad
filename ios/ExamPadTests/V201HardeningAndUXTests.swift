@@ -477,4 +477,105 @@ final class V201HardeningAndUXTests: XCTestCase {
         XCTAssertNil(decodedLegacy.liveDocsSummary)
         XCTAssertNil(decodedLegacy.bookChapterProgress)
     }
+
+    func testKimiPresetActiveModelOmittedTemperatureAndHttp400TemperatureAutoRetry() async throws {
+        final class MockTransport: HTTPTransport, @unchecked Sendable {
+            var handler: ((URLRequest) throws -> (Data, HTTPURLResponse))?
+            private(set) var capturedRequests: [URLRequest] = []
+            func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+                capturedRequests.append(request)
+                if let handler { return try handler(request) }
+                return (Data("{}".utf8), HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
+            }
+        }
+        final class MockStore: APIKeyStore, @unchecked Sendable {
+            func saveKey(_ key: String, for provider: AIAPIProvider) throws {}
+            func loadKey(for provider: AIAPIProvider) -> String? { nil }
+            func deleteKey(for provider: AIAPIProvider) throws {}
+            func hasKey(for provider: AIAPIProvider) -> Bool { false }
+            func saveGatewayToken(_ token: String) throws {}
+            func loadGatewayToken() -> String? { nil }
+            func deleteGatewayToken() throws {}
+            func hasGatewayToken() -> Bool { false }
+        }
+
+        // 1. Kimi 预设切至当前在役模型，且常见 Kimi 模型 upfront 省略 temperature 避免 400
+        let kimiPreset = try XCTUnwrap(AIAPIProvider.openAICompatibleQuickPresets.first(where: { $0.name == "Kimi" }))
+        XCTAssertEqual(kimiPreset.baseURL, "https://api.moonshot.cn/v1")
+        XCTAssertEqual(kimiPreset.defaultModel, "kimi-k3.1-pro")
+
+        let service = AIReviewService(transport: MockTransport(), keyStore: MockStore())
+        for kimiModel in ["kimi-k3.1-pro", "kimi-k3", "kimi-k2-0711-preview", "kimi-latest", "moonshotai/kimi-k2.5"] {
+            let cfg = AIReviewConfig(
+                preferredMode: .apiDirect,
+                apiProvider: .openAICompatible,
+                baseURL: "https://api.moonshot.cn/v1",
+                model: kimiModel
+            )
+            let req = try service.buildURLRequest(config: cfg, apiKey: "sk-kimi-openplatform-1", prompt: "OK", jpegImages: [])
+            let body = try JSONSerialization.jsonObject(with: try XCTUnwrap(req.httpBody)) as! [String: Any]
+            XCTAssertNil(body["temperature"], "\(kimiModel) 不应发送 temperature=0.2")
+        }
+
+        // 2. 未来未知模型首次发送 temperature=0.2 被服务端拒绝（HTTP 400 invalid temperature）时，自动去掉 temperature 重试并成功
+        let retryTransport = MockTransport()
+        let retryService = AIReviewService(transport: retryTransport, keyStore: MockStore())
+        let futureCfg = AIReviewConfig(
+            preferredMode: .apiDirect,
+            apiProvider: .openAICompatible,
+            baseURL: "https://api.moonshot.cn/v1",
+            model: "moonshot-future-v4"
+        )
+        var attemptCount = 0
+        retryTransport.handler = { req in
+            attemptCount += 1
+            let body = try JSONSerialization.jsonObject(with: try XCTUnwrap(req.httpBody)) as! [String: Any]
+            if attemptCount == 1 {
+                XCTAssertNotNil(body["temperature"])
+                let err = #"{"error":{"message":"invalid temperature: only 1 is allowed for this model","type":"invalid_request_error"}}"#
+                return (Data(err.utf8), HTTPURLResponse(url: req.url!, statusCode: 400, httpVersion: nil, headerFields: nil)!)
+            } else {
+                XCTAssertNil(body["temperature"])
+                let ok = #"{"choices":[{"message":{"content":"OK"}}]}"#
+                return (Data(ok.utf8), HTTPURLResponse(url: req.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
+            }
+        }
+        let reply = try await retryService.testConnection(config: futureCfg, apiKey: "sk-kimi-openplatform-2")
+        XCTAssertEqual(reply, "OK")
+        XCTAssertEqual(retryTransport.capturedRequests.count, 2)
+
+        // 3. 携带图片时依次触发 temperature 400 与 image_url 400，仍应无缝降级为无 temperature 纯文本重试
+        let combinedTransport = MockTransport()
+        let combinedService = AIReviewService(transport: combinedTransport, keyStore: MockStore())
+        var combinedStep = 0
+        combinedTransport.handler = { req in
+            combinedStep += 1
+            let body = try JSONSerialization.jsonObject(with: try XCTUnwrap(req.httpBody)) as! [String: Any]
+            let msgs = try XCTUnwrap(body["messages"] as? [[String: Any]])
+            if combinedStep == 1 {
+                XCTAssertNotNil(body["temperature"])
+                XCTAssertTrue(msgs.first?["content"] is [[String: Any]])
+                let err = #"{"error":{"message":"invalid temperature: only 1 is allowed","type":"invalid_request_error"}}"#
+                return (Data(err.utf8), HTTPURLResponse(url: req.url!, statusCode: 400, httpVersion: nil, headerFields: nil)!)
+            } else if combinedStep == 2 {
+                XCTAssertNil(body["temperature"])
+                XCTAssertTrue(msgs.first?["content"] is [[String: Any]])
+                let err = #"{"error":{"message":"unknown variant image_url","type":"invalid_request_error"}}"#
+                return (Data(err.utf8), HTTPURLResponse(url: req.url!, statusCode: 400, httpVersion: nil, headerFields: nil)!)
+            } else {
+                XCTAssertNil(body["temperature"])
+                XCTAssertTrue(msgs.first?["content"] is String)
+                let ok = #"{"choices":[{"message":{"content":"已按文本完成解析"}}]}"#
+                return (Data(ok.utf8), HTTPURLResponse(url: req.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
+            }
+        }
+        let analysis = try await combinedService.analyzeWithAPI(
+            config: futureCfg,
+            apiKey: "sk-kimi-openplatform-3",
+            prompt: "第1题复盘",
+            jpegImages: [Data([0xFF, 0xD8, 0xFF, 0xD9])]
+        )
+        XCTAssertEqual(combinedTransport.capturedRequests.count, 3)
+        XCTAssertTrue(analysis.contains("已按文本完成解析"))
+    }
 }
