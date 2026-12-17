@@ -319,7 +319,6 @@ public enum SceneStoryboardEngine {
                         totalErasedStrokes += nextCnt
                     }
                     eraseEventsCount += (endIdx - idx + 1)
-                    let stepSpan = max(1_500, gap + (qActions[endIdx].endTs - ts))
                     if gap >= modelingPauseThresholdMs {
                         longPauseCount += 1
                         modelingMs += gap
@@ -358,7 +357,7 @@ public enum SceneStoryboardEngine {
                     if gap >= modelingPauseThresholdMs {
                         longPauseCount += 1
                         modelingMs += gap
-                        let pt = samples.first.map { CGPoint(x: $0.x, y: $0.y) }
+                        let pt = samples.first.map { CGPoint(x: $0.x - 14, y: $0.y - 24) }
                             ?? anchor.map { CGPoint(x: $0.canvasRect.midX, y: $0.canvasRect.minY + 40) }
                             ?? CGPoint(x: 700, y: 400)
                         let pStart = Int(max(0, (cursorTs - sessionStartTs) / 1000))
@@ -433,8 +432,15 @@ public enum SceneStoryboardEngine {
                 case .answer(let ts, let opt):
                     calcMs += gap + 500
                     let aStart = Int(max(0, (ts - sessionStartTs) / 1000))
-                    let pt = anchor.map { CGPoint(x: $0.canvasRect.maxX - 80, y: $0.canvasRect.maxY - 24) }
-                        ?? CGPoint(x: 980, y: 600)
+                    let lastStrokePt = qActions.reversed().compactMap { action -> CGPoint? in
+                        if case .stroke(_, _, _, _, let s, _, let undone) = action.kind, !undone, let p = s.last {
+                            return CGPoint(x: p.x + 18, y: p.y)
+                        }
+                        return nil
+                    }.first
+                    let pt = lastStrokePt
+                        ?? anchor.map { CGPoint(x: $0.canvasRect.minX + 180, y: $0.canvasRect.maxY - 34) }
+                        ?? CGPoint(x: 820, y: 600)
                     qSteps.append(QuestionSceneStep(
                         id: "\(qid)_step_\(globalStepIndex)",
                         stepIndex: globalStepIndex,

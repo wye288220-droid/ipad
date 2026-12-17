@@ -237,74 +237,112 @@ public enum UITestDemoSeeder {
             )
             _ = tempStore.start()
 
-            // 1) 粗笔默认黑/白槽（#111827，在黑夜模式中渲染为真实纯白 #F4F4F5 钢笔笔迹）— 在第 1 页右半部分演示起收笔锋
-            let whiteInkStroke1: [StrokeSample] = [
-                StrokeSample(ts: startTs + 1_000, x: 1060, y: 310, f: 0.30),
-                StrokeSample(ts: startTs + 1_030, x: 1105, y: 294, f: 0.88),
-                StrokeSample(ts: startTs + 1_060, x: 1168, y: 292, f: 1.15),
-                StrokeSample(ts: startTs + 1_090, x: 1226, y: 312, f: 1.00),
-                StrokeSample(ts: startTs + 1_120, x: 1205, y: 344, f: 0.80),
-                StrokeSample(ts: startTs + 1_150, x: 1135, y: 350, f: 0.65),
-                StrokeSample(ts: startTs + 1_180, x: 1068, y: 330, f: 0.28)
-            ]
-            _ = tempStore.addStroke(samples: whiteInkStroke1, style: PenSlot.bold.defaultStyle(boldColorHex: "#111827"))
-
-            // 2) 细笔（黑夜模式下为柔白 #E4E4E7）— 演算横线与钢笔起收笔尖
-            let fineWhiteStroke: [StrokeSample] = [
-                StrokeSample(ts: startTs + 2_200, x: 1060, y: 392, f: 0.25),
-                StrokeSample(ts: startTs + 2_240, x: 1118, y: 386, f: 0.92),
-                StrokeSample(ts: startTs + 2_280, x: 1185, y: 384, f: 1.10),
-                StrokeSample(ts: startTs + 2_320, x: 1255, y: 390, f: 0.78),
-                StrokeSample(ts: startTs + 2_360, x: 1308, y: 396, f: 0.25)
-            ]
-            _ = tempStore.addStroke(samples: fineWhiteStroke, style: PenSlot.fine.defaultStyle())
-
-            // 3) 粗笔白色勾号（#111827 -> 黑夜 #F4F4F5）
-            let whiteCheckStroke: [StrokeSample] = [
-                StrokeSample(ts: startTs + 3_500, x: 1076, y: 448, f: 0.32),
-                StrokeSample(ts: startTs + 3_530, x: 1100, y: 472, f: 0.96),
-                StrokeSample(ts: startTs + 3_560, x: 1122, y: 492, f: 1.22),
-                StrokeSample(ts: startTs + 3_590, x: 1166, y: 454, f: 0.95),
-                StrokeSample(ts: startTs + 3_620, x: 1214, y: 422, f: 0.58),
-                StrokeSample(ts: startTs + 3_650, x: 1246, y: 406, f: 0.22)
-            ]
-            _ = tempStore.addStroke(samples: whiteCheckStroke, style: PenSlot.bold.defaultStyle(boldColorHex: "#111827"))
-
-            // 4) 粗笔亮蓝（#1d4ed8 -> 黑夜 #60A5FA）画箭头
-            let blueStroke: [StrokeSample] = [
-                StrokeSample(ts: startTs + 4_500, x: 1252, y: 318, f: 0.35),
-                StrokeSample(ts: startTs + 4_540, x: 1292, y: 320, f: 1.05),
-                StrokeSample(ts: startTs + 4_580, x: 1332, y: 322, f: 0.85),
-                StrokeSample(ts: startTs + 4_610, x: 1312, y: 306, f: 0.30)
-            ]
-            _ = tempStore.addStroke(samples: blueStroke, style: PenSlot.bold.defaultStyle(boldColorHex: "#1d4ed8"))
             if isV20 {
-                // v2.0: 在第 1 题制造 11 秒长停顿 + 1 次草稿涂改返工，以驱动 ①②③ 场景剧本、停 11s 气泡与涂改对比图
-                simOffsetMs += 11_000
-                _ = tempStore.addStroke(samples: [
-                    StrokeSample(ts: startTs + simOffsetMs, x: 640, y: 580, f: 0.6),
-                    StrokeSample(ts: startTs + simOffsetMs + 80, x: 760, y: 585, f: 0.9)
-                ], style: PenSlot.fine.defaultStyle())
-                _ = tempStore.eraseAtRect([620, 565, 160, 40])
-                simOffsetMs += 5_000
-                _ = tempStore.addStroke(samples: [
-                    StrokeSample(ts: startTs + simOffsetMs, x: 640, y: 610, f: 0.7),
-                    StrokeSample(ts: startTs + simOffsetMs + 80, x: 790, y: 612, f: 1.0)
-                ], style: PenSlot.bold.defaultStyle(boldColorHex: "#1d4ed8"))
-                simOffsetMs += 26_000
-            } else {
-                simOffsetMs += 42_000
-            }
-            _ = tempStore.selectAnswer(.A) // 第 1 题错选 A（正解 B）
+                // v2.0: 在第 1 页分布早(蓝)→中(紫)→晚(红)清晰时间序列，避开表头「同比增长」并执行真实命中的涂改返工与长停顿
+                let readStroke1: [StrokeSample] = [
+                    StrokeSample(ts: startTs + 1_000, x: 676, y: 248, f: 0.45),
+                    StrokeSample(ts: startTs + 1_300, x: 760, y: 248, f: 0.90),
+                    StrokeSample(ts: startTs + 1_600, x: 855, y: 250, f: 0.65)
+                ]
+                _ = tempStore.addStroke(samples: readStroke1, style: PenSlot.bold.defaultStyle(boldColorHex: "#1d4ed8"), layer: .onQuestion)
 
-            // 第 2 题：耗时 96s + 2 次擦除后选对 B -> 触发卡壳蒙对标黄
-            _ = tempStore.switchToQuestion("q002", isRollback: false)
-            _ = tempStore.addStroke(samples: [StrokeSample(ts: startTs + simOffsetMs, x: 700, y: 740), StrokeSample(ts: startTs + simOffsetMs + 50, x: 740, y: 740)], style: PenSlot.fine.defaultStyle())
-            _ = tempStore.eraseAtRect([680, 720, 80, 40])
-            _ = tempStore.addStroke(samples: [StrokeSample(ts: startTs + simOffsetMs + 100, x: 700, y: 750), StrokeSample(ts: startTs + simOffsetMs + 150, x: 740, y: 750)], style: PenSlot.fine.defaultStyle())
-            _ = tempStore.eraseAtRect([680, 730, 80, 40])
-            simOffsetMs += 96_000
-            _ = tempStore.selectAnswer(.B)
+                let readStroke2: [StrokeSample] = [
+                    StrokeSample(ts: startTs + 6_000, x: 1090, y: 368, f: 0.40),
+                    StrokeSample(ts: startTs + 6_400, x: 1185, y: 368, f: 0.88)
+                ]
+                _ = tempStore.addStroke(samples: readStroke2, style: PenSlot.fine.defaultStyle(), layer: .onQuestion)
+
+                // 停顿 11s（建模卡顿）-> 在右侧草稿区起笔并涂改返工
+                simOffsetMs = 17_000
+                _ = tempStore.addStroke(samples: [
+                    StrokeSample(ts: startTs + simOffsetMs, x: 1416, y: 535, f: 0.65),
+                    StrokeSample(ts: startTs + simOffsetMs + 300, x: 1538, y: 540, f: 0.95)
+                ], style: PenSlot.fine.defaultStyle(), layer: .scratch)
+                _ = tempStore.eraseAtRect([1400, 520, 1555, 558])
+
+                simOffsetMs = 24_000
+                _ = tempStore.addStroke(samples: [
+                    StrokeSample(ts: startTs + simOffsetMs, x: 1416, y: 580, f: 0.72),
+                    StrokeSample(ts: startTs + simOffsetMs + 400, x: 1566, y: 584, f: 1.00)
+                ], style: PenSlot.bold.defaultStyle(boldColorHex: "#111827"), layer: .scratch)
+
+                simOffsetMs = 36_000
+                _ = tempStore.addStroke(samples: [
+                    StrokeSample(ts: startTs + simOffsetMs, x: 1416, y: 625, f: 0.60),
+                    StrokeSample(ts: startTs + simOffsetMs + 350, x: 1545, y: 628, f: 0.92)
+                ], style: PenSlot.bold.defaultStyle(boldColorHex: "#1d4ed8"), layer: .scratch)
+
+                simOffsetMs = 46_000
+                _ = tempStore.addStroke(samples: [
+                    StrokeSample(ts: startTs + simOffsetMs, x: 920, y: 620, f: 0.40),
+                    StrokeSample(ts: startTs + simOffsetMs + 200, x: 942, y: 636, f: 1.00),
+                    StrokeSample(ts: startTs + simOffsetMs + 400, x: 976, y: 604, f: 0.50)
+                ], style: PenSlot.bold.defaultStyle(boldColorHex: "#dc2626"), layer: .onQuestion)
+
+                simOffsetMs = 52_000
+                _ = tempStore.selectAnswer(.A) // 第 1 题错选 A（正解 B）
+
+                // 第 2 题：真实命中的 2 次擦除 + 终稿红笔
+                _ = tempStore.switchToQuestion("q002", isRollback: false)
+                _ = tempStore.addStroke(samples: [StrokeSample(ts: startTs + 58_000, x: 700, y: 760), StrokeSample(ts: startTs + 58_300, x: 780, y: 762)], style: PenSlot.fine.defaultStyle())
+                _ = tempStore.eraseAtRect([685, 745, 795, 778])
+                _ = tempStore.addStroke(samples: [StrokeSample(ts: startTs + 66_000, x: 700, y: 790), StrokeSample(ts: startTs + 66_300, x: 790, y: 792)], style: PenSlot.bold.defaultStyle(boldColorHex: "#1d4ed8"))
+                simOffsetMs = 148_000
+                _ = tempStore.selectAnswer(.B)
+            } else {
+                // 1) 粗笔默认黑/白槽（#111827，在黑夜模式中渲染为真实纯白 #F4F4F5 钢笔笔迹）— 在第 1 页右半部分演示起收笔锋
+                let whiteInkStroke1: [StrokeSample] = [
+                    StrokeSample(ts: startTs + 1_000, x: 1060, y: 310, f: 0.30),
+                    StrokeSample(ts: startTs + 1_030, x: 1105, y: 294, f: 0.88),
+                    StrokeSample(ts: startTs + 1_060, x: 1168, y: 292, f: 1.15),
+                    StrokeSample(ts: startTs + 1_090, x: 1226, y: 312, f: 1.00),
+                    StrokeSample(ts: startTs + 1_120, x: 1205, y: 344, f: 0.80),
+                    StrokeSample(ts: startTs + 1_150, x: 1135, y: 350, f: 0.65),
+                    StrokeSample(ts: startTs + 1_180, x: 1068, y: 330, f: 0.28)
+                ]
+                _ = tempStore.addStroke(samples: whiteInkStroke1, style: PenSlot.bold.defaultStyle(boldColorHex: "#111827"))
+
+                // 2) 细笔（黑夜模式下为柔白 #E4E4E7）— 演算横线与钢笔起收笔尖
+                let fineWhiteStroke: [StrokeSample] = [
+                    StrokeSample(ts: startTs + 2_200, x: 1060, y: 392, f: 0.25),
+                    StrokeSample(ts: startTs + 2_240, x: 1118, y: 386, f: 0.92),
+                    StrokeSample(ts: startTs + 2_280, x: 1185, y: 384, f: 1.10),
+                    StrokeSample(ts: startTs + 2_320, x: 1255, y: 390, f: 0.78),
+                    StrokeSample(ts: startTs + 2_360, x: 1308, y: 396, f: 0.25)
+                ]
+                _ = tempStore.addStroke(samples: fineWhiteStroke, style: PenSlot.fine.defaultStyle())
+
+                // 3) 粗笔白色勾号（#111827 -> 黑夜 #F4F4F5）
+                let whiteCheckStroke: [StrokeSample] = [
+                    StrokeSample(ts: startTs + 3_500, x: 1076, y: 448, f: 0.32),
+                    StrokeSample(ts: startTs + 3_530, x: 1100, y: 472, f: 0.96),
+                    StrokeSample(ts: startTs + 3_560, x: 1122, y: 492, f: 1.22),
+                    StrokeSample(ts: startTs + 3_590, x: 1166, y: 454, f: 0.95),
+                    StrokeSample(ts: startTs + 3_620, x: 1214, y: 422, f: 0.58),
+                    StrokeSample(ts: startTs + 3_650, x: 1246, y: 406, f: 0.22)
+                ]
+                _ = tempStore.addStroke(samples: whiteCheckStroke, style: PenSlot.bold.defaultStyle(boldColorHex: "#111827"))
+
+                // 4) 粗笔亮蓝（#1d4ed8 -> 黑夜 #60A5FA）画箭头
+                let blueStroke: [StrokeSample] = [
+                    StrokeSample(ts: startTs + 4_500, x: 1252, y: 318, f: 0.35),
+                    StrokeSample(ts: startTs + 4_540, x: 1292, y: 320, f: 1.05),
+                    StrokeSample(ts: startTs + 4_580, x: 1332, y: 322, f: 0.85),
+                    StrokeSample(ts: startTs + 4_610, x: 1312, y: 306, f: 0.30)
+                ]
+                _ = tempStore.addStroke(samples: blueStroke, style: PenSlot.bold.defaultStyle(boldColorHex: "#1d4ed8"))
+                simOffsetMs += 42_000
+                _ = tempStore.selectAnswer(.A) // 第 1 题错选 A（正解 B）
+
+                // 第 2 题：耗时 96s + 2 次擦除后选对 B -> 触发卡壳蒙对标黄
+                _ = tempStore.switchToQuestion("q002", isRollback: false)
+                _ = tempStore.addStroke(samples: [StrokeSample(ts: startTs + simOffsetMs, x: 700, y: 740), StrokeSample(ts: startTs + simOffsetMs + 50, x: 740, y: 740)], style: PenSlot.fine.defaultStyle())
+                _ = tempStore.eraseAtRect([680, 720, 760, 760])
+                _ = tempStore.addStroke(samples: [StrokeSample(ts: startTs + simOffsetMs + 100, x: 700, y: 750), StrokeSample(ts: startTs + simOffsetMs + 150, x: 740, y: 750)], style: PenSlot.fine.defaultStyle())
+                _ = tempStore.eraseAtRect([680, 730, 760, 770])
+                simOffsetMs += 96_000
+                _ = tempStore.selectAnswer(.B)
+            }
 
             // 第 3 题：错选 A（正解 C）；第 4 题留空未答；第 5 题稳对 C
             _ = tempStore.switchToQuestion("q003", isRollback: false)
@@ -510,18 +548,14 @@ public enum UITestDemoSeeder {
 
                 3. **【工程误差预算估算】**：选项间距 ≥ 0.7 个百分点，直接两位精减即唯一锁定 B。
 
-                4. **【做题场景与三段耗时复盘】**：对照底板 `① 读题标数 → ② 建模停顿 11s → ③ 草稿返工`，卡顿集中在逆向基准确认，建议下轮强制圈画「比」字前主体。
+                4. **【做题场景与三段耗时复盘】**：你在第 1 题耗时 42s（读题找数 12s + 建模停顿 11s + 草稿计算 19s），可 点右下角「沉淀母式」写入活文档。
                 """ : """
-                结合左侧第 1 题 PDF 材料与你的蓝→红手写草稿：你在草稿区先写出 `16.4% - 15.7%` 方向找对，但在选项框前犹豫停顿。
-
                 ```formula
-                列式：2024年比重 = 2025年比重 - 两期比重变化量
-                代入：2025年 = 16.4%，2024年(上年同期) = 15.7%
-                差值：15.7% - 16.4% = -0.7%（下降 0.7 个百分点）
-                答案：B. 下降 0.7 个百分点
+                列式：2024年比重 - 2025年比重 = 15.7% - 16.4% = -0.7%
+                步骤1：先定方向 → 问 2024 年比 2025 年（逆向基准）
+                步骤2：截位直减 → 15.7 - 16.4 = -0.7 个百分点（下降 0.7）
                 ```
-
-                **防错要点**：题干问「2024 年与 2025 年相比」，以 2025 年为基期，15.7% < 16.4% 直接锁定 **下降 0.7 个百分点**。
+                结论：无需繁琐通分，直接使用增量对比规则即锁定 **B**（与右侧标注笔迹一致）。
                 """,
                 channelLabel: "API 直连",
                 modelLabel: "deepseek-chat"
@@ -535,7 +569,7 @@ public enum UITestDemoSeeder {
         spacedReviewStore: SpacedReviewStore?,
         now: Date
     ) {
-        if let answerKeyStore, answerKeyStore.record(for: loadedMock.paperHash) == nil {
+        if let answerKeyStore, !answerKeyStore.hasAnswerKey(for: loadedMock.paperHash) {
             let parsed = AnswerKeyParser.extractFromPDF(document: loadedMock.document)
             let fallback: [String: AnswerOption] = [
                 "q001": .B,

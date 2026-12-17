@@ -1,6 +1,7 @@
 import SwiftUI
+import UIKit
 
-/// 原位 AI 单题讨论抽屉（竖屏上卷下AI / 横屏左卷右AI；语音优先直接点麦问「第几题怎么讲」；含强制独立算式卡片渲染与「沉淀母式」一键入库）
+/// 丝滑「左 PDF · 右 AI」分屏语音与列式讲解抽屉（横屏右置 / 竖屏底置，100% 适配护眼三主题）
 public struct InlineAIChatDrawerView: View {
     public let thread: QuestionChatThread
     public let paperThreads: [QuestionChatThread]
@@ -121,7 +122,6 @@ public struct InlineAIChatDrawerView: View {
                     .padding(.bottom, 6)
             }
 
-            Divider().background(palette.border)
             quickPromptBar
             Divider().background(palette.border)
             composerBar
@@ -199,7 +199,7 @@ public struct InlineAIChatDrawerView: View {
         case .cliGateway:
             labelText = "CLI · \(config.cliBackend.label)"
         case .apiDirect:
-            labelText = config.model
+            labelText = "API · \(config.model)"
         case .subscriptionShare:
             labelText = "官方 App"
         }
