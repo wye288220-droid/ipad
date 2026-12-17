@@ -796,20 +796,24 @@ public final class SessionStore: ObservableObject {
                 issues.append("事件 \(ev.eventId) 时间戳倒退：\(ev.ts) < \(prevTs)")
             }
             prevTs = ev.ts
-            if ev.activeQuestionId.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                issues.append("事件 \(ev.eventId) 缺少 activeQuestionId")
+            if ev.type != .sessionStart {
+                if (ev.activeQuestionId ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    issues.append("事件 \(ev.eventId) 缺少 activeQuestionId")
+                }
+            } else if let qid = ev.activeQuestionId, qid.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                issues.append("事件 \(ev.eventId) activeQuestionId 为空字符串")
             }
             switch ev.payload {
-            case .strokeAdd(let p):
-                if p.strokeId.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || p.samples.isEmpty {
+            case .strokeAdd(let strokeId, _, _, _, let samples):
+                if strokeId.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || samples.isEmpty {
                     issues.append("事件 \(ev.eventId) 缺少 strokeId 或采样点")
                 }
-            case .strokeErase(let p):
-                if p.erasedStrokeIds.isEmpty {
+            case .erase(_, _, let erasedStrokeIds):
+                if erasedStrokeIds.isEmpty {
                     issues.append("事件 \(ev.eventId) 擦除列表为空")
                 }
-            case .undo(let p):
-                if p.targetEventId.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            case .undo(let targetEventId, _):
+                if targetEventId.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                     issues.append("事件 \(ev.eventId) 撤销缺少 targetEventId")
                 }
             default:
