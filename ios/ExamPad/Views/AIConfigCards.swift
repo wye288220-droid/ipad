@@ -190,7 +190,7 @@ public struct AIConfigEditorView: View {
                 .foregroundColor(palette.textSecondary)
                 .lineLimit(2)
 
-            labeledField(title: "Gateway URL", text: $config.gatewayURL, placeholder: AIReviewConfig.defaultGatewayURL)
+            labeledField(title: "Gateway URL", text: $config.gatewayURL, placeholder: AIReviewConfig.gatewayURLPlaceholder)
 
             VStack(alignment: .leading, spacing: 4) {
                 Text("CLI 后端")

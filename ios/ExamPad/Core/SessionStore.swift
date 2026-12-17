@@ -1,5 +1,6 @@
 import Foundation
 import Combine
+import CryptoKit
 
 public struct ActiveStrokeRecord: Equatable, Sendable {
     public let eventId: String
@@ -758,10 +759,113 @@ public final class SessionStore: ObservableObject {
         return out
     }
 
+    public struct SessionSmokeCheckResult: Equatable, Sendable {
+        public let passed: Bool
+        public let eventCount: Int
+        public let issues: [String]
+    }
+
+    public struct ZipEntryManifestItem: Equatable, Sendable {
+        public let name: String
+        public let byteCount: Int
+        public let sha256: String
+    }
+
+    public struct ReviewSharePackage: Sendable {
+        public let readmeMarkdown: String
+        public let annotatedPDFData: Data?
+        public let smokeCheck: SessionSmokeCheckResult
+    }
+
+    public nonisolated static func sha256Hex(_ data: Data) -> String {
+        SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+    }
+
+    public nonisolated static func validateSessionSmoke(events: [ExamEvent]) -> SessionSmokeCheckResult {
+        var issues: [String] = []
+        guard !events.isEmpty else {
+            return SessionSmokeCheckResult(passed: false, eventCount: 0, issues: ["events.jsonl 为空"])
+        }
+        var prevTs: Int64 = Int64.min
+        for (idx, ev) in events.enumerated() {
+            let expectedId = String(format: "e_%06d", idx + 1)
+            if ev.eventId != expectedId {
+                issues.append("第 \(idx + 1) 条 eventId 不连续：期望 \(expectedId)，实际 \(ev.eventId)")
+            }
+            if ev.ts < prevTs {
+                issues.append("事件 \(ev.eventId) 时间戳倒退：\(ev.ts) < \(prevTs)")
+            }
+            prevTs = ev.ts
+            if ev.activeQuestionId.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                issues.append("事件 \(ev.eventId) 缺少 activeQuestionId")
+            }
+            switch ev.payload {
+            case .strokeAdd(let p):
+                if p.strokeId.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || p.samples.isEmpty {
+                    issues.append("事件 \(ev.eventId) 缺少 strokeId 或采样点")
+                }
+            case .strokeErase(let p):
+                if p.erasedStrokeIds.isEmpty {
+                    issues.append("事件 \(ev.eventId) 擦除列表为空")
+                }
+            case .undo(let p):
+                if p.targetEventId.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    issues.append("事件 \(ev.eventId) 撤销缺少 targetEventId")
+                }
+            default:
+                break
+            }
+            if issues.count >= 8 { break }
+        }
+        return SessionSmokeCheckResult(passed: issues.isEmpty, eventCount: events.count, issues: issues)
+    }
+
+    public nonisolated static func inspectZipEntries(_ entries: [ZipEntry]) -> (allNonEmpty: Bool, manifest: [ZipEntryManifestItem]) {
+        var allNonEmpty = !entries.isEmpty
+        var items: [ZipEntryManifestItem] = []
+        for entry in entries {
+            if entry.data.isEmpty {
+                allNonEmpty = false
+            }
+            items.append(ZipEntryManifestItem(
+                name: entry.name,
+                byteCount: entry.data.count,
+                sha256: sha256Hex(entry.data)
+            ))
+        }
+        return (allNonEmpty, items)
+    }
+
+    public func buildReviewSharePackage(
+        liveDocsContext: String? = nil,
+        answerExcerptProvider: ((Int) -> String?)? = nil
+    ) throws -> ReviewSharePackage {
+        let built = try buildExportArchiveArtifacts(
+            liveDocsContext: liveDocsContext,
+            answerExcerptProvider: answerExcerptProvider
+        )
+        return ReviewSharePackage(
+            readmeMarkdown: built.readme,
+            annotatedPDFData: built.annotatedPDFData,
+            smokeCheck: built.smokeCheck
+        )
+    }
+
     public func exportZipData(
         liveDocsContext: String? = nil,
         answerExcerptProvider: ((Int) -> String?)? = nil
     ) throws -> Data {
+        let built = try buildExportArchiveArtifacts(
+            liveDocsContext: liveDocsContext,
+            answerExcerptProvider: answerExcerptProvider
+        )
+        return ZipWriter.buildZip(entries: built.entries)
+    }
+
+    private func buildExportArchiveArtifacts(
+        liveDocsContext: String?,
+        answerExcerptProvider: ((Int) -> String?)?
+    ) throws -> (entries: [ZipEntry], readme: String, annotatedPDFData: Data?, smokeCheck: SessionSmokeCheckResult) {
         let sessionData = try exportSessionJsonData()
         let eventsData = try exportEventsJsonlData()
         let anchors = loadedPDF?.questionAnchors ?? []
@@ -783,7 +887,7 @@ public final class SessionStore: ObservableObject {
             questionIds: questionIds
         )
 
-        var entries: [ZipEntry] = [
+        var payloadEntries: [ZipEntry] = [
             ZipEntry(name: "session.json", data: sessionData),
             ZipEntry(name: "events.jsonl", data: eventsData)
         ]
@@ -815,15 +919,30 @@ public final class SessionStore: ObservableObject {
                         anchor: anchor
                     ) {
                         let baName = String(format: "pages/q%02d_before_after.jpg", anchor.questionNumber)
-                        entries.append(ZipEntry(name: baName, data: baData))
+                        payloadEntries.append(ZipEntry(name: baName, data: baData))
                         reworkFiles.append(baName)
                     }
                 }
             }
         }
 
+        var annotatedPDFData: Data? = nil
+        if hasPDF {
+            if let pdfData = StrokeOverlayRenderer.renderAnnotatedReviewPDF(pages: annotatedPages) {
+                annotatedPDFData = pdfData
+                payloadEntries.append(ZipEntry(name: "annotated_review.pdf", data: pdfData))
+            }
+            for page in annotatedPages {
+                let filename = String(format: "pages/page_%02d_annotated.jpg", page.pageIndex)
+                payloadEntries.append(ZipEntry(name: filename, data: page.jpegData))
+            }
+        }
+
+        let smokeCheck = Self.validateSessionSmoke(events: events)
+        let inspected = Self.inspectZipEntries(payloadEntries)
+
         let resolvedLiveDocs = liveDocsContext ?? LiveDocsStore.shared.buildInjectedContext(memoryContext: "")
-        let readme = buildReadmeForAI(
+        var readme = buildReadmeForAI(
             summary: summary,
             storyboard: storyboard,
             anchors: anchors,
@@ -833,19 +952,30 @@ public final class SessionStore: ObservableObject {
             answerExcerptProvider: answerExcerptProvider,
             hasPDF: hasPDF
         )
-        entries.append(ZipEntry(name: "README_FOR_AI.md", data: Data(readme.utf8)))
+        readme += buildSmokeAndManifestSection(smoke: smokeCheck, allNonEmpty: inspected.allNonEmpty, manifest: inspected.manifest)
 
-        if hasPDF {
-            if let pdfData = StrokeOverlayRenderer.renderAnnotatedReviewPDF(pages: annotatedPages) {
-                entries.append(ZipEntry(name: "annotated_review.pdf", data: pdfData))
-            }
-            for page in annotatedPages {
-                let filename = String(format: "pages/page_%02d_annotated.jpg", page.pageIndex)
-                entries.append(ZipEntry(name: filename, data: page.jpegData))
-            }
+        var allEntries = payloadEntries
+        allEntries.insert(ZipEntry(name: "README_FOR_AI.md", data: Data(readme.utf8)), at: 2)
+        return (allEntries, readme, annotatedPDFData, smokeCheck)
+    }
+
+    private func buildSmokeAndManifestSection(
+        smoke: SessionSmokeCheckResult,
+        allNonEmpty: Bool,
+        manifest: [ZipEntryManifestItem]
+    ) -> String {
+        var lines: [String] = []
+        lines.append("")
+        lines.append("## 端侧导前冒烟自检与 SHA-256 校验清单")
+        lines.append("- 事件流轻量冒烟：\(smoke.passed ? "通过" : "发现异常")（共 \(smoke.eventCount) 条；仅作端侧快速冒烟，权威 Schema 校验仍以桌面端 `schemas/validate.py` 为准）")
+        if !smoke.issues.isEmpty {
+            lines.append("- 冒烟告警：\(smoke.issues.joined(separator: "；"))")
         }
-
-        return ZipWriter.buildZip(entries: entries)
+        lines.append("- 条目非空核验：\(allNonEmpty ? "全部非空" : "存在 0 字节条目")")
+        for item in manifest {
+            lines.append("- `\(item.name)` · \(item.byteCount) bytes · `sha256:\(item.sha256)`")
+        }
+        return lines.joined(separator: "\n") + "\n"
     }
 
     private func buildReadmeForAI(

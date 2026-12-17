@@ -26,6 +26,7 @@ public struct ExamWorkspaceView: View {
     @State var uiScalePreset: UIScalePreset = UIScalePreset.loadSaved()
     @State var seamlessMerge: Bool = SeamlessMergeSettings.isEnabled()
     @State var activeTool: WorkspaceTool = .fine
+    @State var lastDrawingToolBeforeEraser: WorkspaceTool = .fine
     @State var boldColorHex: String = CanvasConstants.boldPaletteHex[0]
     @State var pencilOnly: Bool = PencilOnlySettings.isEnabled()
     @State var nibStyle: PenNibStyle = PenNibStyle.loadSaved()
@@ -341,12 +342,22 @@ public struct ExamWorkspaceView: View {
         }
         .sheet(isPresented: $showBoundAnswerSheet) {
             if let excerpt = boundAnswerExcerpt {
+                let ansData = (store.paperHash ?? store.loadedPDF?.paperHash)
+                    .flatMap { library.loadAnswerPDFData(forPaperHash: $0) }
                 AnswerPDFViewerSheet(
                     bookTitle: store.paperTitle ?? "当前书本",
                     answerTitle: boundAnswerTitle,
                     questionNumber: boundAnswerQNum,
                     excerpt: excerpt,
-                    palette: palette
+                    answerPDFData: ansData,
+                    palette: palette,
+                    onSendPageToAI: { pageIndex, pageImage, pageText in
+                        sendAnswerPageToInlineAI(
+                            pageIndex: pageIndex,
+                            pageImage: pageImage,
+                            pageText: pageText
+                        )
+                    }
                 )
             }
         }
@@ -618,6 +629,9 @@ public struct ExamWorkspaceView: View {
             },
             onSaveMethodToLiveDoc: { replyText in
                 depositMotherFormula(replyContent: replyText, thread: activeThread)
+            },
+            onShareReviewPDFToAIApp: {
+                shareAnnotatedReviewPDFForAIApp()
             }
         )
     }
@@ -745,6 +759,20 @@ public struct ExamWorkspaceView: View {
                 },
                 onStatusMessage: { msg in
                     flashStatus(msg)
+                },
+                onTogglePencilEraser: {
+                    let res = InfiniteExamCanvasView.toggledToolForPencilDoubleTap(
+                        currentTool: activeTool,
+                        lastDrawingTool: lastDrawingToolBeforeEraser
+                    )
+                    lastDrawingToolBeforeEraser = res.rememberedDrawingTool
+                    if res.nextTool != activeTool {
+                        activeTool = res.nextTool
+                        showNibStylePicker = false
+                        Self.hapticGenerator.impactOccurred()
+                        let name = res.nextTool == .eraser ? "擦除" : (res.nextTool == .bold ? "粗笔" : (res.nextTool == .highlighter ? "荧光笔" : "细笔"))
+                        flashStatus("Apple Pencil 双击切换：\(name)", durationSeconds: 1.4)
+                    }
                 }
             )
 

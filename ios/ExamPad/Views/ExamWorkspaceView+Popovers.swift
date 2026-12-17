@@ -184,6 +184,29 @@ extension ExamWorkspaceView {
 
                         Button {
                             showTimerPopover = false
+                            shareAnnotatedReviewPDFForAIApp()
+                        } label: {
+                            HStack(spacing: 6) {
+                                Image(systemName: "square.and.arrow.up")
+                                    .font(.system(size: 12, weight: .semibold))
+                                Text("一键分享复盘 PDF 给 AI App")
+                                    .font(.system(size: 12.5, weight: .semibold))
+                            }
+                            .foregroundColor(palette.textPrimary)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 8)
+                            .background(palette.muted)
+                            .cornerRadius(AppTheme.innerRadius)
+                            .overlay(
+                                RoundedRectangle(cornerRadius: AppTheme.innerRadius)
+                                    .stroke(palette.border, lineWidth: 1)
+                            )
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("share_review_pdf_ai_btn")
+
+                        Button {
+                            showTimerPopover = false
                             exportCurrentZip()
                         } label: {
                             Text("导出含底板复盘包 (ZIP)")
@@ -845,6 +868,63 @@ extension ExamWorkspaceView {
         }
     }
 
+    func shareAnnotatedReviewPDFForAIApp() {
+        do {
+            let memCtx = memoryStore.learnerMemoryMarkdown
+            let liveCtx = LiveDocsStore.shared.buildInjectedContext(memoryContext: memCtx)
+            let pkg = try store.buildReviewSharePackage(
+                liveDocsContext: liveCtx,
+                answerExcerptProvider: { qNum in boundAnswerExcerptText(for: qNum) }
+            )
+            UIPasteboard.general.string = pkg.readmeMarkdown
+
+            var activityItems: [Any] = []
+            let tmpDir = FileManager.default.temporaryDirectory
+            if let pdfData = pkg.annotatedPDFData {
+                let pdfURL = tmpDir.appendingPathComponent("annotated_review.pdf")
+                try pdfData.write(to: pdfURL, options: .atomic)
+                activityItems.append(pdfURL)
+            } else {
+                let mdURL = tmpDir.appendingPathComponent("README_FOR_AI.md")
+                try Data(pkg.readmeMarkdown.utf8).write(to: mdURL, options: .atomic)
+                activityItems.append(mdURL)
+            }
+
+            presentSystemActivityShare(items: activityItems)
+            let statusNote = pkg.annotatedPDFData != nil
+                ? "已复制 README_FOR_AI.md 到剪贴板，请在分享面板直发 annotated_review.pdf 给 ChatGPT / Gemini"
+                : "已复制完整复盘导读与 README_FOR_AI.md，可直接在 AI App 粘贴"
+            inlineChatToast = statusNote
+            flashStatus(statusNote, durationSeconds: 3.0)
+        } catch {
+            flashStatus("准备复盘分享失败：\(error.localizedDescription)")
+        }
+    }
+
+    private func presentSystemActivityShare(items: [Any]) {
+        guard !items.isEmpty else { return }
+        guard let windowScene = UIApplication.shared.connectedScenes.first as? UIWindowScene,
+              let keyWindow = windowScene.windows.first(where: { $0.isKeyWindow }) ?? windowScene.windows.first,
+              var topVC = keyWindow.rootViewController else {
+            return
+        }
+        while let presented = topVC.presentedViewController {
+            topVC = presented
+        }
+        let activityVC = UIActivityViewController(activityItems: items, applicationActivities: nil)
+        if let pop = activityVC.popoverPresentationController {
+            pop.sourceView = topVC.view
+            pop.sourceRect = CGRect(
+                x: topVC.view.bounds.midX,
+                y: max(60, topVC.view.bounds.minY + 120),
+                width: 1,
+                height: 1
+            )
+            pop.permittedArrowDirections = [.up]
+        }
+        topVC.present(activityVC, animated: true)
+    }
+
     func exportCurrentZip() {
         do {
             let memCtx = memoryStore.learnerMemoryMarkdown
@@ -879,18 +959,32 @@ extension ExamWorkspaceView {
         var loaded: LoadedPDFPaper?
         if let hash = snap.session.paperHash,
            let pdfData = library.loadPaperData(paperHash: hash) {
+            let chapterRange: ClosedRange<Int>? = {
+                guard let cid = snap.session.chapterId,
+                      let paper = library.papers.first(where: { $0.paperHash == hash }),
+                      let chapter = paper.chapters.first(where: { $0.id == cid }) else {
+                    return nil
+                }
+                return chapter.startPage...chapter.endPage
+            }()
             loaded = PDFStripRenderer.loadPaper(
                 pdfData: pdfData,
                 title: snap.session.paperTitle ?? "试卷.pdf",
                 paperHash: hash,
-                seamless: seamlessMerge
+                seamless: seamlessMerge,
+                pageRange: chapterRange
             )
         }
         let tempStore = SessionStore.fromSnapshot(snap)
         if let loaded {
             tempStore.applySnapshot(snap, loadedPDF: loaded)
         }
-        if let zipData = try? tempStore.exportZipData() {
+        let memCtx = memoryStore.learnerMemoryMarkdown
+        let liveCtx = LiveDocsStore.shared.buildInjectedContext(memoryContext: memCtx)
+        if let zipData = try? tempStore.exportZipData(
+            liveDocsContext: liveCtx,
+            answerExcerptProvider: { qNum in boundAnswerExcerptText(for: qNum) }
+        ) {
             showLibrarySheet = false
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
                 exportDocument = BinaryExportDocument(data: zipData)
