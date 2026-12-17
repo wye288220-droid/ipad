@@ -643,8 +643,8 @@ public struct AIConfigEditorView: View {
         var seeds = provider.suggestedModels
         if provider == .openAICompatible {
             let lowerBase = config.baseURL.lowercased()
-            if lowerBase.contains("moonshot.cn") {
-                seeds = ["moonshot-v1-8k", "kimi-latest", "kimi-k2-0711-preview"]
+            if lowerBase.contains("moonshot.cn") || lowerBase.contains("moonshot.ai") {
+                seeds = ["kimi-k3.1-pro", "kimi-k3.1-pro-highspeed", "kimi-k3"]
             } else if lowerBase.contains("siliconflow.cn") {
                 seeds = ["deepseek-ai/DeepSeek-V3", "deepseek-ai/DeepSeek-R1", "Qwen/Qwen2.5-VL-72B-Instruct"]
             } else if lowerBase.contains("dashscope.aliyuncs.com") {

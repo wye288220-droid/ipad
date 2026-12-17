@@ -366,7 +366,7 @@ final class V20BookStoryboardLiveDocsTests: XCTestCase {
             $0.name == "Kimi" && $0.baseURL == "https://api.moonshot.cn/v1"
         })
         XCTAssertNotNil(kimiPreset)
-        XCTAssertEqual(kimiPreset?.defaultModel, "moonshot-v1-8k")
+        XCTAssertEqual(kimiPreset?.defaultModel, "kimi-k3.1-pro")
         XCTAssertNotEqual(kimiPreset?.defaultModel, "gpt-4o")
         XCTAssertTrue(AIAPIProvider.openAICompatibleQuickPresets.allSatisfy { !$0.defaultModel.isEmpty })
 
