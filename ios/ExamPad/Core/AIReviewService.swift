@@ -533,13 +533,14 @@ public final class AIReviewService: Sendable {
         )
     }
 
-    /// 原位对话抽屉多轮发送入口：同时支持 CLI 订阅网关与 API 直连，自动注入跨 AI 记忆档案与历史对话
+    /// 原位对话抽屉多轮发送入口：同时支持 CLI 订阅网关与 API 直连，自动注入外置活文档三件套、跨 AI 记忆档案与历史对话
     public func sendChatTurn(
         config: AIReviewConfig,
         thread: QuestionChatThread,
         userMessage: String,
         overlayImages: [Data],
         memoryContext: String,
+        systemPromptOverride: String? = nil,
         apiKey: String? = nil,
         gatewayToken: String? = nil
     ) async throws -> String {
@@ -549,10 +550,15 @@ public final class AIReviewService: Sendable {
         }
 
         var messages: [[String: Any]] = []
-        let formulaSystemPrompt = ExamAnalyticsEngine.buildFormulaReviewSystemPrompt(memoryContext: memoryContext)
+        let resolvedSystem: String
+        if let custom = systemPromptOverride?.trimmingCharacters(in: .whitespacesAndNewlines), !custom.isEmpty {
+            resolvedSystem = custom
+        } else {
+            resolvedSystem = ExamAnalyticsEngine.buildFormulaReviewSystemPrompt(memoryContext: memoryContext)
+        }
         messages.append([
             "role": "system",
-            "content": formulaSystemPrompt
+            "content": resolvedSystem
         ])
 
         for turn in thread.messages where turn.role != .system {
