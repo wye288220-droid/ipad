@@ -2,21 +2,75 @@ import Foundation
 import Combine
 import CryptoKit
 
+public struct BookChapter: Codable, Equatable, Identifiable, Sendable {
+    public let id: String
+    public var title: String
+    public var startPage: Int
+    public var endPage: Int
+    public var orderIndex: Int
+
+    public init(
+        id: String,
+        title: String,
+        startPage: Int,
+        endPage: Int,
+        orderIndex: Int
+    ) {
+        self.id = id
+        self.title = title
+        self.startPage = max(1, startPage)
+        self.endPage = max(max(1, startPage), endPage)
+        self.orderIndex = orderIndex
+    }
+}
+
 public struct PaperRecord: Codable, Equatable, Identifiable, Sendable {
     public let paperHash: String
     public let paperTitle: String
     public let pageCount: Int
     public let addedAt: Int64
     public let byteLength: Int
+    public var answerPdfHash: String?
+    public var answerPdfTitle: String?
+    public var chapters: [BookChapter]
 
     public var id: String { paperHash }
 
-    public init(paperHash: String, paperTitle: String, pageCount: Int, addedAt: Int64, byteLength: Int) {
+    public init(
+        paperHash: String,
+        paperTitle: String,
+        pageCount: Int,
+        addedAt: Int64,
+        byteLength: Int,
+        answerPdfHash: String? = nil,
+        answerPdfTitle: String? = nil,
+        chapters: [BookChapter] = []
+    ) {
         self.paperHash = paperHash
         self.paperTitle = paperTitle
         self.pageCount = pageCount
         self.addedAt = addedAt
         self.byteLength = byteLength
+        self.answerPdfHash = answerPdfHash
+        self.answerPdfTitle = answerPdfTitle
+        self.chapters = chapters
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case paperHash, paperTitle, pageCount, addedAt, byteLength
+        case answerPdfHash, answerPdfTitle, chapters
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        paperHash = try c.decode(String.self, forKey: .paperHash)
+        paperTitle = try c.decode(String.self, forKey: .paperTitle)
+        pageCount = try c.decode(Int.self, forKey: .pageCount)
+        addedAt = try c.decode(Int64.self, forKey: .addedAt)
+        byteLength = try c.decode(Int.self, forKey: .byteLength)
+        answerPdfHash = try c.decodeIfPresent(String.self, forKey: .answerPdfHash)
+        answerPdfTitle = try c.decodeIfPresent(String.self, forKey: .answerPdfTitle)
+        chapters = try c.decodeIfPresent([BookChapter].self, forKey: .chapters) ?? []
     }
 }
 
@@ -30,8 +84,56 @@ public struct SessionSummary: Codable, Equatable, Identifiable, Sendable {
     public let status: String
     public let eventCount: Int
     public let updatedAt: Int64
+    public let chapterId: String?
+    public let chapterTitle: String?
 
     public var id: String { sessionId }
+
+    public init(
+        sessionId: String,
+        paperHash: String?,
+        paperTitle: String?,
+        mode: ExamMode,
+        startTs: Int64?,
+        endTs: Int64?,
+        status: String,
+        eventCount: Int,
+        updatedAt: Int64,
+        chapterId: String? = nil,
+        chapterTitle: String? = nil
+    ) {
+        self.sessionId = sessionId
+        self.paperHash = paperHash
+        self.paperTitle = paperTitle
+        self.mode = mode
+        self.startTs = startTs
+        self.endTs = endTs
+        self.status = status
+        self.eventCount = eventCount
+        self.updatedAt = updatedAt
+        self.chapterId = chapterId
+        self.chapterTitle = chapterTitle
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case sessionId, paperHash, paperTitle, mode, startTs, endTs, status, eventCount, updatedAt
+        case chapterId, chapterTitle
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        sessionId = try c.decode(String.self, forKey: .sessionId)
+        paperHash = try c.decodeIfPresent(String.self, forKey: .paperHash)
+        paperTitle = try c.decodeIfPresent(String.self, forKey: .paperTitle)
+        mode = try c.decode(ExamMode.self, forKey: .mode)
+        startTs = try c.decodeIfPresent(Int64.self, forKey: .startTs)
+        endTs = try c.decodeIfPresent(Int64.self, forKey: .endTs)
+        status = try c.decode(String.self, forKey: .status)
+        eventCount = try c.decode(Int.self, forKey: .eventCount)
+        updatedAt = try c.decode(Int64.self, forKey: .updatedAt)
+        chapterId = try c.decodeIfPresent(String.self, forKey: .chapterId)
+        chapterTitle = try c.decodeIfPresent(String.self, forKey: .chapterTitle)
+    }
 }
 
 public struct SessionSnapshot: Codable, Equatable, Sendable {
@@ -66,7 +168,9 @@ public struct SessionSnapshot: Codable, Equatable, Sendable {
             endTs: session.endTs,
             status: ended ? "已完成" : "进行中",
             eventCount: events.count,
-            updatedAt: updatedAt
+            updatedAt: updatedAt,
+            chapterId: session.chapterId,
+            chapterTitle: session.chapterTitle
         )
     }
 }
@@ -194,35 +298,140 @@ public final class PaperLibrary: ObservableObject {
     }
 
     @discardableResult
-    public func importPaper(pdfData: Data, title: String, pageCount: Int) throws -> (record: PaperRecord, deduplicated: Bool) {
+    public func importPaper(
+        pdfData: Data,
+        title: String,
+        pageCount: Int,
+        chapters: [BookChapter]? = nil
+    ) throws -> (record: PaperRecord, deduplicated: Bool) {
         try ensureDirectories()
         let hash = Self.sha256Hex(pdfData)
         var current = readPapersIndex()
 
-        if let existing = current.first(where: { $0.paperHash == hash }) {
+        if let idx = current.firstIndex(where: { $0.paperHash == hash }) {
             let pdfURL = papersDirURL.appendingPathComponent("\(hash).pdf")
             if !FileManager.default.fileExists(atPath: pdfURL.path) {
                 try pdfData.write(to: pdfURL, options: .atomic)
             }
+            if let explicitChapters = chapters, !explicitChapters.isEmpty, current[idx].chapters.isEmpty {
+                current[idx].chapters = explicitChapters
+                try writePapersIndex(current)
+            }
             reload()
-            return (existing, true)
+            return (current[idx], true)
         }
 
         let pdfURL = papersDirURL.appendingPathComponent("\(hash).pdf")
         try pdfData.write(to: pdfURL, options: .atomic)
 
         let cleanTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let resolvedChapters = chapters ?? BookChapterParser.parseChapters(fromData: pdfData)
         let record = PaperRecord(
             paperHash: hash,
             paperTitle: cleanTitle.isEmpty ? "未命名试卷.pdf" : cleanTitle,
             pageCount: max(1, pageCount),
             addedAt: Int64((Date().timeIntervalSince1970 * 1000.0).rounded()),
-            byteLength: pdfData.count
+            byteLength: pdfData.count,
+            answerPdfHash: nil,
+            answerPdfTitle: nil,
+            chapters: resolvedChapters
         )
         current.append(record)
         try writePapersIndex(current)
         reload()
         return (record, false)
+    }
+
+    @discardableResult
+    public func bindAnswerPDF(toPaperHash paperHash: String, answerPdfData: Data, answerTitle: String) throws -> String {
+        try ensureDirectories()
+        let answerHash = Self.sha256Hex(answerPdfData)
+        let answerURL = papersDirURL.appendingPathComponent("\(answerHash).pdf")
+        try answerPdfData.write(to: answerURL, options: .atomic)
+
+        var current = readPapersIndex()
+        guard let idx = current.firstIndex(where: { $0.paperHash == paperHash }) else {
+            return answerHash
+        }
+        let cleanTitle = answerTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+        current[idx].answerPdfHash = answerHash
+        current[idx].answerPdfTitle = cleanTitle.isEmpty ? "配套答案解析.pdf" : cleanTitle
+        try writePapersIndex(current)
+        reload()
+        return answerHash
+    }
+
+    public func updateChapters(forPaperHash paperHash: String, chapters: [BookChapter]) throws {
+        var current = readPapersIndex()
+        guard let idx = current.firstIndex(where: { $0.paperHash == paperHash }) else { return }
+        let normalized = chapters.enumerated().map { i, ch in
+            BookChapter(id: ch.id, title: ch.title, startPage: ch.startPage, endPage: ch.endPage, orderIndex: i)
+        }
+        current[idx].chapters = normalized
+        try writePapersIndex(current)
+        reload()
+    }
+
+    public func loadAnswerPDFData(forPaperHash paperHash: String) -> Data? {
+        guard let record = papers.first(where: { $0.paperHash == paperHash })
+            ?? readPapersIndex().first(where: { $0.paperHash == paperHash }),
+              let ansHash = record.answerPdfHash else {
+            return nil
+        }
+        return loadPaperData(paperHash: ansHash)
+    }
+
+    public func completionCount(forPaperHash paperHash: String, chapterId: String? = nil) -> Int {
+        sessions.filter { summary in
+            guard summary.paperHash == paperHash, summary.endTs != nil else { return false }
+            if let chapterId {
+                return summary.chapterId == chapterId
+            }
+            return true
+        }.count
+    }
+
+    public func latestSessionSummary(forPaperHash paperHash: String, chapterId: String? = nil) -> SessionSummary? {
+        let filtered = sessions
+            .filter { summary in
+                guard summary.paperHash == paperHash else { return false }
+                if let chapterId {
+                    return summary.chapterId == chapterId
+                }
+                return true
+            }
+            .sorted { $0.updatedAt > $1.updatedAt }
+        return filtered.first(where: { $0.endTs == nil }) ?? filtered.first(where: { $0.endTs != nil })
+    }
+
+    public func sortedChapters(for paper: PaperRecord, recentFirst: Bool) -> [BookChapter] {
+        guard recentFirst else {
+            return paper.chapters.sorted { $0.orderIndex < $1.orderIndex }
+        }
+        var latestByChapter: [String: Int64] = [:]
+        for s in sessions where s.paperHash == paper.paperHash {
+            if let cid = s.chapterId {
+                let prev = latestByChapter[cid] ?? 0
+                if s.updatedAt > prev {
+                    latestByChapter[cid] = s.updatedAt
+                }
+            }
+        }
+        return paper.chapters.sorted { lhs, rhs in
+            let lt = latestByChapter[lhs.id]
+            let rt = latestByChapter[rhs.id]
+            switch (lt, rt) {
+            case (.some(let a), .some(let b)):
+                if a != b { return a > b }
+                return lhs.orderIndex < rhs.orderIndex
+            case (.some, .none):
+                return true
+            case (.none, .some):
+                return false
+            case (.none, .none):
+                return lhs.orderIndex < rhs.orderIndex
+            }
+        }
     }
 
     public func loadPaperData(paperHash: String) -> Data? {
