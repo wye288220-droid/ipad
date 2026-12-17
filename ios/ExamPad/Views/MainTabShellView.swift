@@ -399,7 +399,13 @@ public struct MainTabShellView: View {
             try? library.saveSessionSnapshot(store.makeSnapshot())
         }
 
-        workspacePracticeMetadata = ActivePracticeSessionMetadata(context: .regularPaper)
+        workspacePracticeMetadata = ActivePracticeSessionMetadata(
+            context: .spacedRedo(itemIds: items.map(\.id), title: assembled.title),
+            questionTypesByQid: assembled.questionTypesByQid,
+            moduleByQid: assembled.moduleByQid,
+            bankQidsByQid: [:],
+            spacedItemIdsByQid: assembled.spacedItemIdsByQid
+        )
         _ = try? library.importPaper(pdfData: assembled.pdfData, title: assembled.title, pageCount: assembled.pageCount)
         if !assembled.answerKey.isEmpty {
             try? answerKeyStore.save(
