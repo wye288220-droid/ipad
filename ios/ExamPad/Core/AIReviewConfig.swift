@@ -89,6 +89,7 @@ public enum AIAPIProvider: String, CaseIterable, Codable, Identifiable, Sendable
     }
 
     public static let openAICompatibleQuickPresets: [(name: String, baseURL: String)] = [
+        ("Kimi", "https://api.moonshot.cn/v1"),
         ("OpenAI", "https://api.openai.com/v1"),
         ("OpenRouter", "https://openrouter.ai/api/v1"),
         ("硅基流动", "https://api.siliconflow.cn/v1"),
