@@ -44,6 +44,7 @@ extension ExamWorkspaceView {
     }
 
     func openSplitPDFAndAIReview(targetQuestionNumber: Int? = nil) {
+        aiReviewConfig = AIReviewConfig.loadSaved()
         let pHash = store.paperHash ?? store.loadedPDF?.paperHash ?? "default_paper"
         let pTitle = store.paperTitle ?? store.loadedPDF?.paperTitle ?? "模拟行测样卷.pdf"
         let anchors = store.loadedPDF?.questionAnchors ?? []
@@ -323,6 +324,11 @@ extension ExamWorkspaceView {
         ) {
             overlayImages.append(regionPage.jpegData)
         }
+        let targetQNum = matchedAnchor?.questionNumber ?? selectedVoiceQuestionNumber ?? 1
+        let boundAnswerRes = boundAnswerExcerptResult(for: targetQNum)
+        if let ansImg = boundAnswerRes?.pageImage {
+            overlayImages.append(ansImg)
+        }
 
         let promptToSend: String
         if let promptOverride {
@@ -355,6 +361,10 @@ extension ExamWorkspaceView {
         }
 
         let memoryCtx = memoryStore.buildCrossAIContext(for: updatedThread)
+        let injectedSysPrompt = LiveDocsStore.shared.buildInjectedContext(
+            memoryContext: memoryCtx,
+            answerExcerpt: boundAnswerRes?.text
+        )
 
         isSendingInlineChat = true
         inlineChatError = nil
@@ -369,7 +379,8 @@ extension ExamWorkspaceView {
                     thread: thread,
                     userMessage: promptToSend,
                     overlayImages: overlayImages,
-                    memoryContext: memoryCtx
+                    memoryContext: memoryCtx,
+                    systemPromptOverride: injectedSysPrompt
                 )
                 _ = try? memoryStore.appendTurn(
                     threadId: updatedThread.id,
@@ -574,5 +585,71 @@ extension ExamWorkspaceView {
                 ctx.fill(ribbon, with: .color(foreground))
             }
         }
+    }
+
+    // MARK: - ExamPad v2.0 配套答案对照、母式沉淀与底板剧本预览
+    var currentPaperHasBoundAnswerPDF: Bool {
+        guard let pHash = store.paperHash ?? store.loadedPDF?.paperHash else { return false }
+        return library.papers.first(where: { $0.paperHash == pHash })?.answerPdfHash != nil
+    }
+
+    func boundAnswerExcerptResult(for questionNumber: Int) -> BookChapterParser.AnswerExcerptResult? {
+        guard let pHash = store.paperHash ?? store.loadedPDF?.paperHash,
+              let ansData = library.loadAnswerPDFData(forPaperHash: pHash) else { return nil }
+        return BookChapterParser.extractAnswerExcerpt(answerPDFData: ansData, questionNumber: questionNumber)
+    }
+
+    func boundAnswerExcerptText(for questionNumber: Int) -> String? {
+        boundAnswerExcerptResult(for: questionNumber)?.text
+    }
+
+    func openBoundAnswerViewer() {
+        let qNum = selectedVoiceQuestionNumber ?? AnswerKeyParser.questionNumber(from: store.activeQuestionId) ?? 1
+        guard let pHash = store.paperHash ?? store.loadedPDF?.paperHash,
+              let record = library.papers.first(where: { $0.paperHash == pHash }),
+              let excerpt = boundAnswerExcerptResult(for: qNum) else {
+            inlineChatToast = "暂未找到该书绑定的答案 PDF 或对应题号页"
+            return
+        }
+        boundAnswerTitle = record.answerPdfTitle ?? "配套答案解析.pdf"
+        boundAnswerQNum = qNum
+        boundAnswerExcerpt = excerpt
+        showBoundAnswerSheet = true
+    }
+
+    func depositMotherFormula(replyContent: String, thread: QuestionChatThread) {
+        try? LiveDocsStore.shared.appendMethodFromAIReply(
+            questionLabel: thread.questionLabel,
+            replyContent: replyContent
+        )
+        inlineChatToast = "已将本题母式与变式沉淀到 method_memory.md（可随时在「模型与记忆」热编辑）"
+    }
+
+    func buildStoryboardPreviewData() -> (pages: [RenderedOverlayPage], storyboard: StoryboardAnalysisResult) {
+        let anchors = store.loadedPDF?.questionAnchors ?? []
+        let summary = ExamAnalyticsEngine.analyze(
+            sessionId: store.sessionId,
+            paperTitle: store.paperTitle,
+            mode: store.mode,
+            events: store.events,
+            layoutMap: store.layoutMap,
+            strokeStyles: store.strokeStyles,
+            questionIds: store.questionIds,
+            questionAnchors: anchors
+        )
+        let storyboard = SceneStoryboardEngine.analyze(
+            events: store.events,
+            layoutMap: store.layoutMap,
+            strokeStyles: store.strokeStyles,
+            questionAnchors: anchors,
+            questionIds: store.questionIds
+        )
+        let pages = StrokeOverlayRenderer.renderAllAnnotatedPages(
+            paper: store.loadedPDF,
+            summary: summary,
+            questionAnchors: anchors,
+            sceneSteps: storyboard.allSteps
+        )
+        return (pages, storyboard)
     }
 }
