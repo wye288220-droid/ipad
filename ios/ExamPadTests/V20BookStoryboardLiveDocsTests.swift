@@ -229,7 +229,7 @@ final class V20BookStoryboardLiveDocsTests: XCTestCase {
             style: PenSlot.fine.defaultStyle()
         )
         clock.advance(3_000)
-        _ = store.eraseAtRect([685, y1 + 25, 110, 40])
+        _ = store.eraseAtRect([685, y1 + 25, 795, y1 + 65])
         clock.advance(2_000)
         _ = store.addStroke(
             samples: [StrokeSample(ts: clock.wall(), x: 1060, y: y1 + 20), StrokeSample(ts: clock.wall() + 1_500, x: 1180, y: y1 + 20)],
@@ -290,7 +290,7 @@ final class V20BookStoryboardLiveDocsTests: XCTestCase {
             samples: [StrokeSample(ts: clock.wall(), x: 660, y: y1), StrokeSample(ts: clock.wall() + 100, x: 750, y: y1 + 8)],
             style: PenSlot.fine.defaultStyle()
         )
-        _ = store.eraseAtRect([640, y1 - 15, 130, 40])
+        _ = store.eraseAtRect([640, y1 - 15, 770, y1 + 25])
         clock.advance(11_000)
         _ = store.addStroke(
             samples: [StrokeSample(ts: clock.wall(), x: 1060, y: y1 + 15), StrokeSample(ts: clock.wall() + 100, x: 1180, y: y1 + 25)],
