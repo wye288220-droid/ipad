@@ -357,6 +357,7 @@ public struct AIConfigEditorView: View {
                         ForEach(AIAPIProvider.openAICompatibleQuickPresets, id: \.name) { preset in
                             Button(preset.name) {
                                 config.baseURL = preset.baseURL
+                                config.model = preset.defaultModel
                             }
                             .font(.system(size: 10.5, weight: .medium))
                             .foregroundColor(config.baseURL == preset.baseURL ? palette.activeFg : palette.textPrimary)
@@ -639,9 +640,22 @@ public struct AIConfigEditorView: View {
     }
 
     private func combinedQuickModels(for provider: AIAPIProvider) -> [String] {
+        var seeds = provider.suggestedModels
+        if provider == .openAICompatible {
+            let lowerBase = config.baseURL.lowercased()
+            if lowerBase.contains("moonshot.cn") {
+                seeds = ["moonshot-v1-8k", "kimi-latest", "kimi-k2-0711-preview"]
+            } else if lowerBase.contains("siliconflow.cn") {
+                seeds = ["deepseek-ai/DeepSeek-V3", "deepseek-ai/DeepSeek-R1", "Qwen/Qwen2.5-VL-72B-Instruct"]
+            } else if lowerBase.contains("dashscope.aliyuncs.com") {
+                seeds = ["qwen-plus", "qwen-vl-max", "qwen-max"]
+            } else if lowerBase.contains("openrouter.ai") {
+                seeds = ["openai/gpt-4o", "anthropic/claude-sonnet-4", "google/gemini-2.5-pro"]
+            }
+        }
         var out: [String] = []
         var seen = Set<String>()
-        for m in provider.suggestedModels + config.customModels(for: provider) {
+        for m in seeds + config.customModels(for: provider) {
             if seen.insert(m).inserted {
                 out.append(m)
             }
