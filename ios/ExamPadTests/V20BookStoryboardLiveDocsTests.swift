@@ -361,9 +361,17 @@ final class V20BookStoryboardLiveDocsTests: XCTestCase {
         XCTAssertTrue(merged.contains("十字交叉母式"))
         XCTAssertTrue(merged.contains("第 1 题选 B"))
 
-        // 验证 Kimi 预设已加入 OpenAI 兼容快捷入口
-        XCTAssertTrue(AIAPIProvider.openAICompatibleQuickPresets.contains(where: {
+        // 验证 Kimi 预设已加入 OpenAI 兼容快捷入口且同步切至非 gpt-4o 默认模型 + personaPrompt 无多余反引号转义
+        let kimiPreset = AIAPIProvider.openAICompatibleQuickPresets.first(where: {
             $0.name == "Kimi" && $0.baseURL == "https://api.moonshot.cn/v1"
-        }))
+        })
+        XCTAssertNotNil(kimiPreset)
+        XCTAssertEqual(kimiPreset?.defaultModel, "moonshot-v1-8k")
+        XCTAssertNotEqual(kimiPreset?.defaultModel, "gpt-4o")
+        XCTAssertTrue(AIAPIProvider.openAICompatibleQuickPresets.allSatisfy { !$0.defaultModel.isEmpty })
+
+        let freshDocs = LiveDocsStore(directoryURL: makeTempDir("livedocs_tpl"))
+        XCTAssertTrue(freshDocs.personaPromptMarkdown.contains("```formula"))
+        XCTAssertFalse(freshDocs.personaPromptMarkdown.contains("````"))
     }
 }
