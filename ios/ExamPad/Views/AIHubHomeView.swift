@@ -51,9 +51,10 @@ public struct AIHubHomeView: View {
 
             ScrollView {
                 VStack(alignment: .leading, spacing: 10) {
+                    LiveDocsEditorCard(liveDocs: LiveDocsStore.shared, memoryStore: memoryStore, palette: palette)
+                    AIConfigEditorView(config: $config, palette: palette, sideBySideThreshold: 640)
                     crossAssistantHubCard
                     typeMasteryAndQuestionBankCard
-                    AIConfigEditorView(config: $config, palette: palette, sideBySideThreshold: 640)
 
                     ViewThatFits(in: .horizontal) {
                         HStack(alignment: .top, spacing: 12) {
@@ -71,7 +72,8 @@ public struct AIHubHomeView: View {
                     }
                 }
                 .padding(.horizontal, 20)
-                .padding(.vertical, 10)
+                .padding(.top, 10)
+                .padding(.bottom, 22)
             }
         }
         .background(palette.canvasBg.ignoresSafeArea())
