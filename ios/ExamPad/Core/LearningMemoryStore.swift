@@ -1,4 +1,5 @@
 import Foundation
+import CoreGraphics
 import Combine
 
 /// 画布矩形的 Codable 轻量包装（兼容 JSON / JSONL 持久化）
