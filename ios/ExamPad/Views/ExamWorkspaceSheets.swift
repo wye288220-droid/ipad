@@ -20,7 +20,7 @@ public struct BinaryExportDocument: FileDocument {
 
     public func fileWrapper(configuration: WriteConfiguration) throws -> FileWrapper {
         if let fileURL, FileManager.default.fileExists(atPath: fileURL.path) {
-            return try FileWrapper(url: fileURL, options: .immediate)
+            return try FileWrapper(url: fileURL, options: [])
         }
         return FileWrapper(regularFileWithContents: data)
     }
@@ -197,8 +197,8 @@ struct PaperLibrarySheet: View {
                 }
 
                 Section("本机离线备份与迁移") {
-                    Button("导出完整备份 (.json)", action: onExportBackup)
-                    Button("从备份文件恢复 (.json)", action: onImportBackup)
+                    Button("导出完整离线备份 (.zip)", action: onExportBackup)
+                    Button("从备份文件恢复 (.zip / .json)", action: onImportBackup)
                 }
             }
             .navigationTitle("本地试卷库与场次")
@@ -209,15 +209,36 @@ struct PaperLibrarySheet: View {
                 }
             }
             .alert("确认删除试卷？", isPresented: .constant(confirmDeletePaper != nil)) {
-                Button("取消", role: .cancel) { confirmDeletePaper = nil }
-                Button("删除", role: .destructive) {
-                    if let p = confirmDeletePaper {
-                        try? library.deletePaper(paperHash: p.paperHash)
+                let assocCount = confirmDeletePaper.map { library.associatedSessionCount(forPaperHash: $0.paperHash) } ?? 0
+                if assocCount > 0 {
+                    Button("仅删试卷（保留 \(assocCount) 场记录）", role: .destructive) {
+                        if let p = confirmDeletePaper {
+                            try? library.deletePaper(paperHash: p.paperHash, deleteAssociatedSessions: false)
+                        }
+                        confirmDeletePaper = nil
                     }
-                    confirmDeletePaper = nil
+                    Button("一并删除关联场次（\(assocCount) 场）", role: .destructive) {
+                        if let p = confirmDeletePaper {
+                            try? library.deletePaper(paperHash: p.paperHash, deleteAssociatedSessions: true)
+                        }
+                        confirmDeletePaper = nil
+                    }
+                } else {
+                    Button("删除", role: .destructive) {
+                        if let p = confirmDeletePaper {
+                            try? library.deletePaper(paperHash: p.paperHash, deleteAssociatedSessions: false)
+                        }
+                        confirmDeletePaper = nil
+                    }
                 }
+                Button("取消", role: .cancel) { confirmDeletePaper = nil }
             } message: {
-                Text(confirmDeletePaper?.paperTitle ?? "")
+                let assocCount = confirmDeletePaper.map { library.associatedSessionCount(forPaperHash: $0.paperHash) } ?? 0
+                if assocCount > 0 {
+                    Text("\(confirmDeletePaper?.paperTitle ?? "")（关联 \(assocCount) 场作答记录，默认建议保留场次）")
+                } else {
+                    Text(confirmDeletePaper?.paperTitle ?? "")
+                }
             }
             .alert("确认删除场次记录？", isPresented: .constant(confirmDeleteSession != nil)) {
                 Button("取消", role: .cancel) { confirmDeleteSession = nil }

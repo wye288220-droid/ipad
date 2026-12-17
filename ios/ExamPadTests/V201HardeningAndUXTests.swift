@@ -183,6 +183,59 @@ final class V201HardeningAndUXTests: XCTestCase {
             entries: [StreamingZipSourceEntry(name: "../evil.txt", data: Data("x".utf8))]
         ))
 
+        // 恶意 manifest.json 包含非法 paperHash ("../evil") 或非法 sessionId ("../evil_sess") 必须拒绝且不伤原库
+        let evilManifest = LibraryZipArchiveManifest(
+            schemaVersion: 2,
+            exportedAt: 100,
+            papers: [
+                PaperRecord(
+                    paperHash: "../evil",
+                    paperTitle: "恶意穿越.pdf",
+                    pageCount: 1,
+                    addedAt: 100,
+                    byteLength: 16
+                )
+            ],
+            sessionIds: []
+        )
+        let evilManifestData = try JSONEncoder().encode(evilManifest)
+        let evilManifestZip = tmpDir.appendingPathComponent("evil_manifest.zip")
+        try StreamingZipWriter.writeArchive(
+            to: evilManifestZip,
+            entries: [
+                StreamingZipSourceEntry(name: "manifest.json", data: evilManifestData),
+                StreamingZipSourceEntry(name: "papers/dummy.pdf", data: pdf1)
+            ]
+        )
+        XCTAssertThrowsError(try dstLib.importBackupArchive(from: evilManifestZip)) { err in
+            XCTAssertEqual(err as? ZipArchiveError, .unsafePath("../evil"))
+        }
+        XCTAssertEqual(dstLib.papers.count, 1)
+
+        // 携带合法 paperHash + 恶意 sessionId ("../evil_sess") 时整包原子拒绝，合法试卷也不得半途写入
+        let atomicManifest = LibraryZipArchiveManifest(
+            schemaVersion: 2,
+            exportedAt: 100,
+            papers: [res1.record],
+            sessionIds: ["../evil_sess"]
+        )
+        let evilSessionJson = String(data: try JSONEncoder().encode(olderSnap), encoding: .utf8)!
+            .replacingOccurrences(of: "sess_merge_01", with: "../evil_sess")
+        let evilSessionZip = tmpDir.appendingPathComponent("evil_session.zip")
+        try StreamingZipWriter.writeArchive(
+            to: evilSessionZip,
+            entries: [
+                StreamingZipSourceEntry(name: "manifest.json", data: try JSONEncoder().encode(atomicManifest)),
+                StreamingZipSourceEntry(name: "papers/\(res1.record.paperHash).pdf", data: pdf1),
+                StreamingZipSourceEntry(name: "sessions/bad.json", data: Data(evilSessionJson.utf8))
+            ]
+        )
+        XCTAssertThrowsError(try dstLib.importBackupArchive(from: evilSessionZip)) { err in
+            XCTAssertEqual(err as? ZipArchiveError, .unsafePath("../evil_sess"))
+        }
+        XCTAssertEqual(dstLib.papers.count, 1, "校验失败必须在写入任何试卷前整包中止")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: dstLib.papersDirURL.appendingPathComponent("\(res1.record.paperHash).pdf").path))
+
         // 导入 v2.0 旧 JSON 与正常 v2.0.1 ZIP 时，均不得覆盖本地较新场次并报告 skippedNewerSessions
         let jsonSummary = try dstLib.importBackupFile(at: legacyJsonURL)
         XCTAssertEqual(jsonSummary.papersImported, 1)

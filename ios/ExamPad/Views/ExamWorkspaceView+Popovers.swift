@@ -856,13 +856,20 @@ extension ExamWorkspaceView {
         let accessed = url.startAccessingSecurityScopedResource()
         defer { if accessed { url.stopAccessingSecurityScopedResource() } }
 
-        guard let data = try? Data(contentsOf: url) else {
-            flashStatus("备份文件读取失败")
-            return
-        }
         do {
-            let counts = try library.importBackupData(data)
-            flashStatus("已恢复备份：新增试卷 \(counts.papersImported) 份，场次 \(counts.sessionsImported) 场")
+            let summary = try library.importBackupFile(
+                at: url,
+                liveDocsDirURL: LiveDocsStore.shared.directoryURL,
+                memoryDirURL: memoryStore.directoryURL
+            )
+            if summary.liveDocsRestored > 0 {
+                LiveDocsStore.shared.reload()
+            }
+            if summary.memoryFilesRestored > 0 {
+                memoryStore.reload()
+            }
+            let skipNote = summary.skippedNewerSessions > 0 ? "（跳过 \(summary.skippedNewerSessions) 个本地较新场次）" : ""
+            flashStatus("已恢复备份：新增试卷 \(summary.papersImported) 份，场次 \(summary.sessionsImported) 场\(skipNote)")
         } catch {
             flashStatus("备份恢复失败：\(error.localizedDescription)")
         }
@@ -997,12 +1004,18 @@ extension ExamWorkspaceView {
 
     func exportLibraryBackup() {
         do {
-            let data = try library.exportBackupData()
+            let archiveURL = FileManager.default.temporaryDirectory
+                .appendingPathComponent("exampad_library_backup.zip")
+            try library.exportBackupArchive(
+                to: archiveURL,
+                liveDocsDirURL: LiveDocsStore.shared.directoryURL,
+                memoryDirURL: memoryStore.directoryURL
+            )
             showLibrarySheet = false
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
-                exportDocument = BinaryExportDocument(data: data)
-                exportFilename = "exampad_library_backup.json"
-                exportContentType = .json
+                exportDocument = BinaryExportDocument(fileURL: archiveURL)
+                exportFilename = "exampad_library_backup.zip"
+                exportContentType = .zip
                 showFileExporter = true
             }
         } catch {

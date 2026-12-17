@@ -260,7 +260,7 @@ public struct ExamWorkspaceView: View {
         }
         .fileImporter(
             isPresented: $showBackupImporter,
-            allowedContentTypes: [.json],
+            allowedContentTypes: [.zip, .json],
             allowsMultipleSelection: false
         ) { result in
             handleBackupImportResult(result)

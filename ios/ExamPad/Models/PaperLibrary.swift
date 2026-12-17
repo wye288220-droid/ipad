@@ -641,17 +641,30 @@ public final class PaperLibrary: ObservableObject {
             }
         }
 
+        var validatedPapers: [(record: PaperRecord, safePaperHash: String, safeAnsHash: String?)] = []
+        for incoming in manifest.papers {
+            let safePaperHash = try validatedSafeIdentifier(incoming.paperHash)
+            let safeAnsHash = try incoming.answerPdfHash.map { try validatedSafeIdentifier($0) }
+            validatedPapers.append((incoming, safePaperHash, safeAnsHash))
+        }
+        var validatedSnapshots: [(snapshot: SessionSnapshot, safeSessionId: String)] = []
+        for snap in decodedSnapshots {
+            let safeSessionId = try validatedSafeIdentifier(snap.session.sessionId)
+            validatedSnapshots.append((snap, safeSessionId))
+        }
+
         var currentIndex = readPapersIndex()
         var papersImported = 0
-        for incoming in manifest.papers {
-            let stagedPDF = stagingDir.appendingPathComponent("papers/\(incoming.paperHash).pdf")
-            let destPDF = papersDirURL.appendingPathComponent("\(incoming.paperHash).pdf")
+        for item in validatedPapers {
+            let incoming = item.record
+            let stagedPDF = stagingDir.appendingPathComponent("papers/\(item.safePaperHash).pdf")
+            let destPDF = papersDirURL.appendingPathComponent("\(item.safePaperHash).pdf")
             if fm.fileExists(atPath: stagedPDF.path), !fm.fileExists(atPath: destPDF.path) {
                 try fm.copyItem(at: stagedPDF, to: destPDF)
             }
-            if let ansHash = incoming.answerPdfHash {
-                let stagedAns = stagingDir.appendingPathComponent("papers/\(ansHash).pdf")
-                let destAns = papersDirURL.appendingPathComponent("\(ansHash).pdf")
+            if let safeAnsHash = item.safeAnsHash {
+                let stagedAns = stagingDir.appendingPathComponent("papers/\(safeAnsHash).pdf")
+                let destAns = papersDirURL.appendingPathComponent("\(safeAnsHash).pdf")
                 if fm.fileExists(atPath: stagedAns.path), !fm.fileExists(atPath: destAns.path) {
                     try fm.copyItem(at: stagedAns, to: destAns)
                 }
@@ -674,13 +687,14 @@ public final class PaperLibrary: ObservableObject {
 
         var sessionsImported = 0
         var skippedNewer = 0
-        for snap in decodedSnapshots {
-            if let existing = loadSessionSnapshot(sessionId: snap.session.sessionId),
+        for item in validatedSnapshots {
+            let snap = item.snapshot
+            if let existing = loadSessionSnapshot(sessionId: item.safeSessionId),
                !shouldOverwriteExistingSession(existing, with: snap) {
                 skippedNewer += 1
                 continue
             }
-            let destURL = sessionsDirURL.appendingPathComponent("\(snap.session.sessionId).json")
+            let destURL = sessionsDirURL.appendingPathComponent("\(item.safeSessionId).json")
             let snapData = try encoder.encode(snap)
             try snapData.write(to: destURL, options: .atomic)
             sessionsImported += 1
@@ -857,5 +871,18 @@ public final class PaperLibrary: ObservableObject {
 
     private func readAllSessionSummaries() -> [SessionSummary] {
         readAllSnapshots().map { $0.makeSummary() }
+    }
+
+    private func validatedSafeIdentifier(_ raw: String) throws -> String {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty,
+              trimmed == raw,
+              !raw.contains("/"),
+              !raw.contains("\\"),
+              !raw.contains(".."),
+              raw != "." else {
+            throw ZipArchiveError.unsafePath(raw)
+        }
+        return raw
     }
 }
