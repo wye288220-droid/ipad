@@ -100,9 +100,8 @@ final class ScreenCaptureTests: XCTestCase {
             kimiBtn.tap()
         }
         let kimiLatestPill = app.buttons["kimi-latest"].firstMatch
-        if !kimiLatestPill.isHittable {
-            app.scrollViews.firstMatch.swipeUp(velocity: .slow)
-        }
+        app.scrollViews.firstMatch.swipeUp(velocity: .slow)
+        scrollUntilHittable(app.secureTextFields["api_key_input"].firstMatch, in: app)
         XCTAssertTrue(kimiLatestPill.waitForExistence(timeout: 5), "切换 Kimi 后应优先展示 moonshot/kimi 快捷模型胶囊")
         XCTAssertTrue(app.buttons["cli_gateway_guide_btn"].waitForExistence(timeout: 5), "CLI 网关卡片缺少「连接指引」按钮")
         Thread.sleep(forTimeInterval: 1.0)
