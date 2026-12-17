@@ -554,7 +554,7 @@ public enum StrokeOverlayRenderer {
                 )
             }
 
-            // 5.8 ①②③ 场景剧本步骤圆形高对比度角标（向空白处微偏防压字 + 碰撞错位 >= 24pt）
+            // 5.8 ①②③ 场景剧本步骤圆形高对比度角标（向空白处微偏防压字 + 碰撞错位 >= 28pt）
             let visibleSteps = sceneSteps.filter { renderCanvasRect.insetBy(dx: -24, dy: -24).contains($0.anchorPoint) }
             for (localIdx, step) in visibleSteps.enumerated() {
                 let displayNum = localIdx + 1
@@ -563,14 +563,14 @@ public enum StrokeOverlayRenderer {
                 let baseY = max(renderCanvasRect.minY + 6, min(renderCanvasRect.maxY - diameter - 6, step.anchorPoint.y - 24))
                 var chosenOrigin = CGPoint(x: baseX, y: baseY)
                 let candidateOffsets: [(CGFloat, CGFloat)] = [
-                    (0, 0), (-26, 0), (0, -26), (0, 26), (26, 0),
-                    (-26, -26), (26, 26), (0, 52), (0, -52)
+                    (0, 0), (-30, 0), (0, -30), (0, 30), (30, 0),
+                    (-30, -30), (30, -30), (0, 60), (0, -60)
                 ]
                 for (dx, dy) in candidateOffsets {
                     let cx = min(renderCanvasRect.maxX - diameter - 6, max(renderCanvasRect.minX + 6, baseX + dx))
                     let cy = max(renderCanvasRect.minY + 6, min(renderCanvasRect.maxY - diameter - 6, baseY + dy))
                     let candRect = CGRect(x: cx, y: cy, width: diameter, height: diameter)
-                    if !placedBadgeRects.contains(where: { $0.intersects(candRect.insetBy(dx: -3, dy: -3)) }) {
+                    if !placedBadgeRects.contains(where: { $0.intersects(candRect.insetBy(dx: -6, dy: -6)) }) {
                         chosenOrigin = CGPoint(x: cx, y: cy)
                         break
                     }
