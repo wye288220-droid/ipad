@@ -156,6 +156,21 @@ public struct LiveDocsEditorCard: View {
 
                 Spacer()
 
+                let snapCount = liveDocs.listRollbackSnapshots(for: selectedKind).count
+                Button("回滚上一版(\(snapCount))") {
+                    if (try? liveDocs.rollbackLatestSnapshot(for: selectedKind)) == true {
+                        editorText = liveDocs.content(for: selectedKind)
+                        toastText = "已回滚 \(selectedKind.filename) 至上一保存版本"
+                    } else {
+                        toastText = "暂无可回滚的历史快照"
+                    }
+                }
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundColor(snapCount > 0 ? palette.textPrimary : palette.textSecondary)
+                .disabled(snapCount == 0)
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("rollback_live_doc_btn")
+
                 Button("重置模板") {
                     try? liveDocs.resetDocToTemplate(selectedKind)
                     editorText = liveDocs.content(for: selectedKind)
@@ -233,7 +248,7 @@ public struct CLIGatewayAndAppGuideSheet: View {
                         body: """
                         • Apple iPadOS 系统沙盒禁止本地直接运行命令行子进程；但可在 Windows 电脑开启内置网关后直连。
                         • 在电脑项目目录执行：`.\\cli_gateway\\start_windows.ps1`
-                        • 同 Wi-Fi 下 Gateway URL 填 `http://192.168.0.2:8788`（出门可用免费 Tailscale 私人内网地址），输入口令点「测试 /health」即通。
+                        • 同 Wi-Fi 下 Gateway URL 填 `http://<电脑局域网IP>:8788`；出门跨网请填 Tailscale 私人内网 `http://100.x.x.x:8788`，首次请求弹出「本地网络」权限时请务必点允许（输入口令点「测试 /health」即通）。
                         """
                     )
                     guideSection(
@@ -406,38 +421,148 @@ public struct AnnotatedStoryboardPreviewSheet: View {
     }
 }
 
-/// 配套答案 PDF 对照弹窗
+/// 配套答案 PDF 对照弹窗（支持上一页 / 下一页 / 跳页与将当前扫描或排版答案页直接发给 AI）
 public struct AnswerPDFViewerSheet: View {
     public let bookTitle: String
     public let answerTitle: String
     public let questionNumber: Int
     public let excerpt: BookChapterParser.AnswerExcerptResult
+    public let answerPDFData: Data?
     public let palette: ThemePalette
+    public let onSendPageToAI: ((_ pageIndex: Int, _ pageImage: Data?, _ pageText: String) -> Void)?
     @Environment(\.dismiss) private var dismiss
+
+    @State private var currentPageIndex: Int
+    @State private var totalPages: Int
+    @State private var pageJumpInput: String
+    @State private var currentPageText: String
+    @State private var currentPageImage: Data?
 
     public init(
         bookTitle: String,
         answerTitle: String,
         questionNumber: Int,
         excerpt: BookChapterParser.AnswerExcerptResult,
-        palette: ThemePalette
+        answerPDFData: Data? = nil,
+        palette: ThemePalette,
+        onSendPageToAI: ((_ pageIndex: Int, _ pageImage: Data?, _ pageText: String) -> Void)? = nil
     ) {
         self.bookTitle = bookTitle
         self.answerTitle = answerTitle
         self.questionNumber = questionNumber
         self.excerpt = excerpt
+        self.answerPDFData = answerPDFData
         self.palette = palette
+        self.onSendPageToAI = onSendPageToAI
+        let initialRendered = answerPDFData.flatMap { BookChapterParser.renderAnswerPage(answerPDFData: $0, pageIndex: excerpt.pageIndex) }
+        _currentPageIndex = State(initialValue: initialRendered?.pageIndex ?? excerpt.pageIndex)
+        _totalPages = State(initialValue: initialRendered?.totalPages ?? max(1, excerpt.pageIndex))
+        _pageJumpInput = State(initialValue: "\(initialRendered?.pageIndex ?? excerpt.pageIndex)")
+        _currentPageText = State(initialValue: excerpt.text)
+        _currentPageImage = State(initialValue: initialRendered?.pageImage ?? excerpt.pageImage)
+    }
+
+    private func navigateToPage(_ targetPage: Int) {
+        guard let answerPDFData,
+              let loaded = BookChapterParser.renderAnswerPage(answerPDFData: answerPDFData, pageIndex: targetPage) else {
+            return
+        }
+        currentPageIndex = loaded.pageIndex
+        totalPages = loaded.totalPages
+        pageJumpInput = "\(loaded.pageIndex)"
+        currentPageText = loaded.text
+        currentPageImage = loaded.pageImage
     }
 
     public var body: some View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
-                    Text("《\(bookTitle)》· 配套答案：\(answerTitle)（第 \(questionNumber) 题 · 位于第 \(excerpt.pageIndex) 页）")
+                    Text("《\(bookTitle)》· 配套答案：\(answerTitle)（第 \(questionNumber) 题 · 第 \(currentPageIndex) / \(totalPages) 页）")
                         .font(.system(size: 12.5, weight: .semibold))
                         .foregroundColor(palette.textSecondary)
 
-                    if let imgData = excerpt.pageImage, let uiImg = UIImage(data: imgData) {
+                    HStack(spacing: 8) {
+                        Button("上一页") {
+                            navigateToPage(currentPageIndex - 1)
+                        }
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundColor(currentPageIndex > 1 ? palette.textPrimary : palette.textSecondary)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 6)
+                        .background(palette.muted)
+                        .cornerRadius(AppTheme.innerRadius)
+                        .overlay(RoundedRectangle(cornerRadius: AppTheme.innerRadius).stroke(palette.border, lineWidth: 1))
+                        .disabled(answerPDFData == nil || currentPageIndex <= 1)
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("answer_prev_page_btn")
+
+                        Button("下一页") {
+                            navigateToPage(currentPageIndex + 1)
+                        }
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundColor(currentPageIndex < totalPages ? palette.textPrimary : palette.textSecondary)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 6)
+                        .background(palette.muted)
+                        .cornerRadius(AppTheme.innerRadius)
+                        .overlay(RoundedRectangle(cornerRadius: AppTheme.innerRadius).stroke(palette.border, lineWidth: 1))
+                        .disabled(answerPDFData == nil || currentPageIndex >= totalPages)
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("answer_next_page_btn")
+
+                        HStack(spacing: 4) {
+                            TextField("页", text: $pageJumpInput)
+                                .keyboardType(.numberPad)
+                                .frame(width: 44)
+                                .multilineTextAlignment(.center)
+                                .font(.system(size: 12, weight: .medium))
+                                .padding(.vertical, 4)
+                                .background(palette.surface)
+                                .cornerRadius(5)
+                                .overlay(RoundedRectangle(cornerRadius: 5).stroke(palette.border, lineWidth: 0.8))
+
+                            Button("跳页") {
+                                if let num = Int(pageJumpInput.trimmingCharacters(in: .whitespacesAndNewlines)) {
+                                    navigateToPage(num)
+                                }
+                            }
+                            .font(.system(size: 11.5, weight: .semibold))
+                            .foregroundColor(palette.textPrimary)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 5)
+                            .background(palette.muted)
+                            .cornerRadius(5)
+                            .buttonStyle(.plain)
+                            .accessibilityIdentifier("answer_jump_page_btn")
+                        }
+                        .disabled(answerPDFData == nil)
+
+                        Spacer()
+
+                        if let onSendPageToAI {
+                            Button {
+                                onSendPageToAI(currentPageIndex, currentPageImage, currentPageText)
+                                dismiss()
+                            } label: {
+                                HStack(spacing: 4) {
+                                    Image(systemName: "paperplane.fill")
+                                        .font(.system(size: 11))
+                                    Text("用当前答案页发给 AI")
+                                        .font(.system(size: 12, weight: .bold))
+                                }
+                                .foregroundColor(palette.activeFg)
+                                .padding(.horizontal, 11)
+                                .padding(.vertical, 6)
+                                .background(palette.activeBg)
+                                .cornerRadius(AppTheme.innerRadius)
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityIdentifier("send_current_answer_page_ai_btn")
+                        }
+                    }
+
+                    if let imgData = currentPageImage, let uiImg = UIImage(data: imgData) {
                         Image(uiImage: uiImg)
                             .resizable()
                             .scaledToFit()
@@ -445,7 +570,7 @@ public struct AnswerPDFViewerSheet: View {
                             .overlay(RoundedRectangle(cornerRadius: AppTheme.innerRadius).stroke(palette.border, lineWidth: 1))
                     }
 
-                    Text(excerpt.text)
+                    Text(currentPageText)
                         .font(.system(size: 12.5))
                         .foregroundColor(palette.textPrimary)
                         .padding(10)

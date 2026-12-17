@@ -480,8 +480,8 @@ public final class AIReviewService: Sendable {
         } catch let err as AIReviewError {
             throw sanitizeError(err, secret: resolvedToken)
         } catch {
-            let masked = Self.redactSecrets(in: error.localizedDescription, secrets: [resolvedToken])
-            throw AIReviewError.invalidResponse(masked)
+            let formatted = Self.formatGatewayTransportError(error, gatewayURL: config.gatewayURL, secrets: [resolvedToken])
+            throw AIReviewError.invalidResponse(formatted)
         }
 
         guard (200...299).contains(http.statusCode) else {
@@ -596,6 +596,39 @@ public final class AIReviewService: Sendable {
         case .subscriptionShare:
             throw AIReviewError.invalidResponse("当前为「分享官方 App」模式，请使用复制图包/粘贴回复或切换至 CLI 网关 / API 直连")
         }
+    }
+
+    public static func formatGatewayTransportError(
+        _ error: Error,
+        gatewayURL: String,
+        secrets: [String] = []
+    ) -> String {
+        let rawDesc = Self.redactSecrets(in: error.localizedDescription, secrets: secrets)
+        let nsErr = error as NSError
+        let low = rawDesc.lowercased()
+        let isLocalNetworkOrConnIssue: Bool = {
+            if nsErr.domain == NSURLErrorDomain {
+                let codes: Set<Int> = [
+                    NSURLErrorCannotConnectToHost,
+                    NSURLErrorTimedOut,
+                    NSURLErrorCannotFindHost,
+                    NSURLErrorNotConnectedToInternet,
+                    NSURLErrorNetworkConnectionLost
+                ]
+                if codes.contains(nsErr.code) { return true }
+            }
+            if nsErr.domain == NSPOSIXErrorDomain && (nsErr.code == 65 || nsErr.code == 61 || nsErr.code == 60 || nsErr.code == 51) {
+                return true
+            }
+            return low.contains("local network")
+                || low.contains("could not connect")
+                || low.contains("offline")
+                || low.contains("timed out")
+                || low.contains("-1004")
+                || low.contains("-1009")
+        }()
+        guard isLocalNetworkOrConnIssue else { return rawDesc }
+        return "\(rawDesc)\n排障建议：① 请检查 iPad「设置 → 隐私与安全性 → 本地网络 → ExamPad」是否开启；② 确认电脑端 8788 网关已运行；③ 跨网/校园网建议改用 Tailscale 100.x 私人内网地址（当前：\(gatewayURL.isEmpty ? "未填写" : gatewayURL)）。"
     }
 
     public static func isMultimodalUnsupportedError(statusCode: Int, errorText: String) -> Bool {
@@ -717,8 +750,8 @@ public final class AIReviewService: Sendable {
         } catch let err as AIReviewError {
             throw sanitizeError(err, secret: token)
         } catch {
-            let masked = Self.redactSecrets(in: error.localizedDescription, secrets: [token])
-            throw AIReviewError.invalidResponse(masked)
+            let formatted = Self.formatGatewayTransportError(error, gatewayURL: config.gatewayURL, secrets: [token])
+            throw AIReviewError.invalidResponse(formatted)
         }
 
         guard (200...299).contains(http.statusCode) else {

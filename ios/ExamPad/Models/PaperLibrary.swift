@@ -175,6 +175,35 @@ public struct SessionSnapshot: Codable, Equatable, Sendable {
     }
 }
 
+public struct BackupRestoreSummary: Equatable, Sendable {
+    public let papersImported: Int
+    public let sessionsImported: Int
+    public let skippedNewerSessions: Int
+    public let liveDocsRestored: Int
+    public let memoryFilesRestored: Int
+
+    public init(
+        papersImported: Int,
+        sessionsImported: Int,
+        skippedNewerSessions: Int = 0,
+        liveDocsRestored: Int = 0,
+        memoryFilesRestored: Int = 0
+    ) {
+        self.papersImported = papersImported
+        self.sessionsImported = sessionsImported
+        self.skippedNewerSessions = skippedNewerSessions
+        self.liveDocsRestored = liveDocsRestored
+        self.memoryFilesRestored = memoryFilesRestored
+    }
+}
+
+public struct LibraryZipArchiveManifest: Codable, Equatable, Sendable {
+    public let schemaVersion: Int
+    public let exportedAt: Int64
+    public let papers: [PaperRecord]
+    public let sessionIds: [String]
+}
+
 public struct LibraryBackupPaperItem: Codable, Equatable, Sendable {
     public let meta: PaperRecord
     public let pdfBase64: String
@@ -353,10 +382,17 @@ public final class PaperLibrary: ObservableObject {
         guard let idx = current.firstIndex(where: { $0.paperHash == paperHash }) else {
             return answerHash
         }
+        let previousAnswerHash = current[idx].answerPdfHash
         let cleanTitle = answerTitle.trimmingCharacters(in: .whitespacesAndNewlines)
         current[idx].answerPdfHash = answerHash
         current[idx].answerPdfTitle = cleanTitle.isEmpty ? "配套答案解析.pdf" : cleanTitle
         try writePapersIndex(current)
+        if let prev = previousAnswerHash, prev != answerHash, !isPdfHashReferenced(prev, in: current) {
+            let orphanURL = papersDirURL.appendingPathComponent("\(prev).pdf")
+            if FileManager.default.fileExists(atPath: orphanURL.path) {
+                try? FileManager.default.removeItem(at: orphanURL)
+            }
+        }
         reload()
         return answerHash
     }
@@ -439,15 +475,42 @@ public final class PaperLibrary: ObservableObject {
         return try? Data(contentsOf: pdfURL)
     }
 
-    public func deletePaper(paperHash: String) throws {
+    public func associatedSessionCount(forPaperHash paperHash: String) -> Int {
+        sessions.filter { $0.paperHash == paperHash }.count
+    }
+
+    public func deletePaper(paperHash: String, deleteAssociatedSessions: Bool = false) throws {
         var current = readPapersIndex()
+        let deletedAnswerHashes = Set(current.filter { $0.paperHash == paperHash }.compactMap(\.answerPdfHash))
         current.removeAll { $0.paperHash == paperHash }
         try writePapersIndex(current)
-        let pdfURL = papersDirURL.appendingPathComponent("\(paperHash).pdf")
-        if FileManager.default.fileExists(atPath: pdfURL.path) {
-            try FileManager.default.removeItem(at: pdfURL)
+
+        let fm = FileManager.default
+        if !isPdfHashReferenced(paperHash, in: current) {
+            let pdfURL = papersDirURL.appendingPathComponent("\(paperHash).pdf")
+            if fm.fileExists(atPath: pdfURL.path) {
+                try fm.removeItem(at: pdfURL)
+            }
+        }
+        for ansHash in deletedAnswerHashes where !isPdfHashReferenced(ansHash, in: current) {
+            let ansURL = papersDirURL.appendingPathComponent("\(ansHash).pdf")
+            if fm.fileExists(atPath: ansURL.path) {
+                try? fm.removeItem(at: ansURL)
+            }
+        }
+        if deleteAssociatedSessions {
+            for snap in readAllSnapshots() where snap.session.paperHash == paperHash {
+                let sessURL = sessionsDirURL.appendingPathComponent("\(snap.session.sessionId).json")
+                if fm.fileExists(atPath: sessURL.path) {
+                    try? fm.removeItem(at: sessURL)
+                }
+            }
         }
         reload()
+    }
+
+    private func isPdfHashReferenced(_ hash: String, in list: [PaperRecord]) -> Bool {
+        list.contains { $0.paperHash == hash || $0.answerPdfHash == hash }
     }
 
     public func saveSessionSnapshot(_ snapshot: SessionSnapshot) throws {
@@ -476,6 +539,188 @@ public final class PaperLibrary: ObservableObject {
         reload()
     }
 
+    public var defaultLiveDocsDirURL: URL {
+        baseURL.appendingPathComponent("live_docs", isDirectory: true)
+    }
+
+    public var defaultMemoryDirURL: URL {
+        baseURL.appendingPathComponent("memory", isDirectory: true)
+    }
+
+    public func exportBackupArchive(
+        to destinationURL: URL,
+        liveDocsDirURL: URL? = nil,
+        memoryDirURL: URL? = nil
+    ) throws {
+        try ensureDirectories()
+        let fm = FileManager.default
+        let allPapers = readPapersIndex()
+        var entries: [StreamingZipSourceEntry] = []
+
+        var addedHashes = Set<String>()
+        for p in allPapers {
+            for h in [p.paperHash, p.answerPdfHash].compactMap({ $0 }) {
+                guard !addedHashes.contains(h) else { continue }
+                let pdfURL = papersDirURL.appendingPathComponent("\(h).pdf")
+                if fm.fileExists(atPath: pdfURL.path) {
+                    entries.append(StreamingZipSourceEntry(name: "papers/\(h).pdf", fileURL: pdfURL))
+                    addedHashes.insert(h)
+                }
+            }
+        }
+
+        var sessionIds: [String] = []
+        if let sessionFiles = try? fm.contentsOfDirectory(at: sessionsDirURL, includingPropertiesForKeys: nil) {
+            for file in sessionFiles where file.pathExtension == "json" {
+                let sid = file.deletingPathExtension().lastPathComponent
+                sessionIds.append(sid)
+                entries.append(StreamingZipSourceEntry(name: "sessions/\(file.lastPathComponent)", fileURL: file))
+            }
+        }
+
+        let resolvedLiveDocs = liveDocsDirURL ?? defaultLiveDocsDirURL
+        if let docFiles = try? fm.contentsOfDirectory(at: resolvedLiveDocs, includingPropertiesForKeys: [.isDirectoryKey]) {
+            for file in docFiles {
+                let isDir = (try? file.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) ?? false
+                guard !isDir, !file.lastPathComponent.hasPrefix(".") else { continue }
+                entries.append(StreamingZipSourceEntry(name: "live_docs/\(file.lastPathComponent)", fileURL: file))
+            }
+        }
+
+        let resolvedMemory = memoryDirURL ?? defaultMemoryDirURL
+        if let memFiles = try? fm.contentsOfDirectory(at: resolvedMemory, includingPropertiesForKeys: [.isDirectoryKey]) {
+            for file in memFiles {
+                let isDir = (try? file.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) ?? false
+                guard !isDir, !file.lastPathComponent.hasPrefix(".") else { continue }
+                entries.append(StreamingZipSourceEntry(name: "memory/\(file.lastPathComponent)", fileURL: file))
+            }
+        }
+
+        let manifest = LibraryZipArchiveManifest(
+            schemaVersion: 2,
+            exportedAt: Int64((Date().timeIntervalSince1970 * 1000.0).rounded()),
+            papers: allPapers,
+            sessionIds: sessionIds
+        )
+        let manifestData = try encoder.encode(manifest)
+        entries.insert(StreamingZipSourceEntry(name: "manifest.json", data: manifestData), at: 0)
+        try StreamingZipWriter.writeArchive(to: destinationURL, entries: entries)
+    }
+
+    @discardableResult
+    public func importBackupArchive(
+        from archiveURL: URL,
+        liveDocsDirURL: URL? = nil,
+        memoryDirURL: URL? = nil
+    ) throws -> BackupRestoreSummary {
+        try ensureDirectories()
+        let fm = FileManager.default
+        let stagingDir = fm.temporaryDirectory.appendingPathComponent("exampad_restore_\(UUID().uuidString)", isDirectory: true)
+        defer {
+            if fm.fileExists(atPath: stagingDir.path) {
+                try? fm.removeItem(at: stagingDir)
+            }
+        }
+
+        _ = try StreamingZipReader.extractArchive(from: archiveURL, to: stagingDir)
+
+        let manifestURL = stagingDir.appendingPathComponent("manifest.json")
+        guard fm.fileExists(atPath: manifestURL.path) else {
+            throw ZipArchiveError.invalidArchive("备份归档中缺少 manifest.json")
+        }
+        let manifestData = try Data(contentsOf: manifestURL)
+        let manifest = try decoder.decode(LibraryZipArchiveManifest.self, from: manifestData)
+
+        let stagedSessionsDir = stagingDir.appendingPathComponent("sessions", isDirectory: true)
+        var decodedSnapshots: [SessionSnapshot] = []
+        if let files = try? fm.contentsOfDirectory(at: stagedSessionsDir, includingPropertiesForKeys: nil) {
+            for file in files where file.pathExtension == "json" {
+                let data = try Data(contentsOf: file)
+                let snap = try decoder.decode(SessionSnapshot.self, from: data)
+                decodedSnapshots.append(snap)
+            }
+        }
+
+        var currentIndex = readPapersIndex()
+        var papersImported = 0
+        for incoming in manifest.papers {
+            let stagedPDF = stagingDir.appendingPathComponent("papers/\(incoming.paperHash).pdf")
+            let destPDF = papersDirURL.appendingPathComponent("\(incoming.paperHash).pdf")
+            if fm.fileExists(atPath: stagedPDF.path), !fm.fileExists(atPath: destPDF.path) {
+                try fm.copyItem(at: stagedPDF, to: destPDF)
+            }
+            if let ansHash = incoming.answerPdfHash {
+                let stagedAns = stagingDir.appendingPathComponent("papers/\(ansHash).pdf")
+                let destAns = papersDirURL.appendingPathComponent("\(ansHash).pdf")
+                if fm.fileExists(atPath: stagedAns.path), !fm.fileExists(atPath: destAns.path) {
+                    try fm.copyItem(at: stagedAns, to: destAns)
+                }
+            }
+
+            if let existingIdx = currentIndex.firstIndex(where: { $0.paperHash == incoming.paperHash }) {
+                if currentIndex[existingIdx].answerPdfHash == nil, let ansHash = incoming.answerPdfHash {
+                    currentIndex[existingIdx].answerPdfHash = ansHash
+                    currentIndex[existingIdx].answerPdfTitle = incoming.answerPdfTitle
+                }
+                if currentIndex[existingIdx].chapters.isEmpty && !incoming.chapters.isEmpty {
+                    currentIndex[existingIdx].chapters = incoming.chapters
+                }
+            } else if fm.fileExists(atPath: destPDF.path) {
+                currentIndex.append(incoming)
+                papersImported += 1
+            }
+        }
+        try writePapersIndex(currentIndex)
+
+        var sessionsImported = 0
+        var skippedNewer = 0
+        for snap in decodedSnapshots {
+            if let existing = loadSessionSnapshot(sessionId: snap.session.sessionId),
+               !shouldOverwriteExistingSession(existing, with: snap) {
+                skippedNewer += 1
+                continue
+            }
+            let destURL = sessionsDirURL.appendingPathComponent("\(snap.session.sessionId).json")
+            let snapData = try encoder.encode(snap)
+            try snapData.write(to: destURL, options: .atomic)
+            sessionsImported += 1
+        }
+
+        let liveDocsCount = try copyRegularFilesAtomically(
+            from: stagingDir.appendingPathComponent("live_docs", isDirectory: true),
+            to: liveDocsDirURL ?? defaultLiveDocsDirURL
+        )
+        let memoryCount = try copyRegularFilesAtomically(
+            from: stagingDir.appendingPathComponent("memory", isDirectory: true),
+            to: memoryDirURL ?? defaultMemoryDirURL
+        )
+
+        reload()
+        return BackupRestoreSummary(
+            papersImported: papersImported,
+            sessionsImported: sessionsImported,
+            skippedNewerSessions: skippedNewer,
+            liveDocsRestored: liveDocsCount,
+            memoryFilesRestored: memoryCount
+        )
+    }
+
+    @discardableResult
+    public func importBackupFile(
+        at url: URL,
+        liveDocsDirURL: URL? = nil,
+        memoryDirURL: URL? = nil
+    ) throws -> BackupRestoreSummary {
+        let handle = try FileHandle(forReadingFrom: url)
+        let prefix = try handle.read(upToCount: 4) ?? Data()
+        try? handle.close()
+        if prefix.count >= 4 && prefix[0] == 0x50 && prefix[1] == 0x4B {
+            return try importBackupArchive(from: url, liveDocsDirURL: liveDocsDirURL, memoryDirURL: memoryDirURL)
+        }
+        let jsonData = try Data(contentsOf: url)
+        return try importBackupJSONWithDetails(jsonData)
+    }
+
     public func exportBackupData() throws -> Data {
         let allPapers = readPapersIndex()
         var paperItems: [LibraryBackupPaperItem] = []
@@ -499,10 +744,17 @@ public final class PaperLibrary: ObservableObject {
 
     @discardableResult
     public func importBackupData(_ data: Data) throws -> (papersImported: Int, sessionsImported: Int) {
+        let summary = try importBackupJSONWithDetails(data)
+        return (summary.papersImported, summary.sessionsImported)
+    }
+
+    @discardableResult
+    public func importBackupJSONWithDetails(_ data: Data) throws -> BackupRestoreSummary {
         try ensureDirectories()
         let payload = try decoder.decode(LibraryBackupPayload.self, from: data)
         var pCount = 0
         var sCount = 0
+        var skipped = 0
 
         for item in payload.papers {
             if let pdfData = Data(base64Encoded: item.pdfBase64) {
@@ -514,14 +766,65 @@ public final class PaperLibrary: ObservableObject {
                 if !res.deduplicated {
                     pCount += 1
                 }
+                if !item.meta.chapters.isEmpty && res.record.chapters.isEmpty {
+                    try updateChapters(forPaperHash: res.record.paperHash, chapters: item.meta.chapters)
+                }
             }
         }
         for snap in payload.sessions {
-            try saveSessionSnapshot(snap)
+            if let existing = loadSessionSnapshot(sessionId: snap.session.sessionId),
+               !shouldOverwriteExistingSession(existing, with: snap) {
+                skipped += 1
+                continue
+            }
+            let url = sessionsDirURL.appendingPathComponent("\(snap.session.sessionId).json")
+            let snapData = try encoder.encode(snap)
+            try snapData.write(to: url, options: .atomic)
             sCount += 1
         }
         reload()
-        return (pCount, sCount)
+        return BackupRestoreSummary(
+            papersImported: pCount,
+            sessionsImported: sCount,
+            skippedNewerSessions: skipped
+        )
+    }
+
+    private func shouldOverwriteExistingSession(_ existing: SessionSnapshot, with incoming: SessionSnapshot) -> Bool {
+        if incoming.flushedAtTs != existing.flushedAtTs {
+            return incoming.flushedAtTs > existing.flushedAtTs
+        }
+        if incoming.updatedAt != existing.updatedAt {
+            return incoming.updatedAt > existing.updatedAt
+        }
+        return incoming.events.count > existing.events.count
+    }
+
+    private func copyRegularFilesAtomically(from sourceDir: URL, to destDir: URL) throws -> Int {
+        let fm = FileManager.default
+        guard fm.fileExists(atPath: sourceDir.path),
+              let files = try? fm.contentsOfDirectory(at: sourceDir, includingPropertiesForKeys: [.isDirectoryKey]) else {
+            return 0
+        }
+        try fm.createDirectory(at: destDir, withIntermediateDirectories: true)
+        var restored = 0
+        for src in files {
+            let isDir = (try? src.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) ?? false
+            guard !isDir, !src.lastPathComponent.hasPrefix(".") else { continue }
+            let dst = destDir.appendingPathComponent(src.lastPathComponent)
+            let tmp = destDir.appendingPathComponent(".\(src.lastPathComponent).tmp_\(UUID().uuidString)")
+            if fm.fileExists(atPath: tmp.path) {
+                try? fm.removeItem(at: tmp)
+            }
+            try fm.copyItem(at: src, to: tmp)
+            if fm.fileExists(atPath: dst.path) {
+                _ = try fm.replaceItemAt(dst, withItemAt: tmp)
+            } else {
+                try fm.moveItem(at: tmp, to: dst)
+            }
+            restored += 1
+        }
+        return restored
     }
 
     private func readPapersIndex() -> [PaperRecord] {

@@ -25,6 +25,7 @@ public struct InlineAIChatDrawerView: View {
     public let hasBoundAnswerPDF: Bool
     public let onViewAnswerPDF: (() -> Void)?
     public let onSaveMethodToLiveDoc: ((String) -> Void)?
+    public let onShareReviewPDFToAIApp: (() -> Void)?
 
     @StateObject private var speechRecognizer = VoiceSpeechRecognizer()
     @State private var inputText: String = ""
@@ -60,7 +61,8 @@ public struct InlineAIChatDrawerView: View {
         onClose: @escaping () -> Void,
         hasBoundAnswerPDF: Bool = false,
         onViewAnswerPDF: (() -> Void)? = nil,
-        onSaveMethodToLiveDoc: ((String) -> Void)? = nil
+        onSaveMethodToLiveDoc: ((String) -> Void)? = nil,
+        onShareReviewPDFToAIApp: (() -> Void)? = nil
     ) {
         self.thread = thread
         self.paperThreads = paperThreads
@@ -84,6 +86,7 @@ public struct InlineAIChatDrawerView: View {
         self.hasBoundAnswerPDF = hasBoundAnswerPDF
         self.onViewAnswerPDF = onViewAnswerPDF
         self.onSaveMethodToLiveDoc = onSaveMethodToLiveDoc
+        self.onShareReviewPDFToAIApp = onShareReviewPDFToAIApp
     }
 
     public var body: some View {
@@ -470,6 +473,27 @@ public struct InlineAIChatDrawerView: View {
 
                 ForEach(quickPrompts, id: \.self) { q in
                     quickPromptButton(for: q)
+                }
+
+                if let onShareReviewPDFToAIApp {
+                    Button {
+                        onShareReviewPDFToAIApp()
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: "square.and.arrow.up")
+                                .font(.system(size: 10))
+                            Text("分享PDF给AI")
+                        }
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .foregroundColor(palette.textPrimary)
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 5)
+                        .background(palette.muted)
+                        .cornerRadius(12)
+                        .overlay(RoundedRectangle(cornerRadius: 12).stroke(palette.border, lineWidth: 1))
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("drawer_share_review_pdf_btn")
                 }
 
                 Button {

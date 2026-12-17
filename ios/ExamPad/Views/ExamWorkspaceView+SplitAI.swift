@@ -228,7 +228,40 @@ extension ExamWorkspaceView {
         sendInlineChatMessage(displayMsg, promptOverride: fullPrompt, thread: thread, stageSize: stageSize)
     }
 
-    func sendInlineChatMessage(_ text: String, promptOverride: String? = nil, thread: QuestionChatThread, stageSize: CGSize) {
+    func sendAnswerPageToInlineAI(pageIndex: Int, pageImage: Data?, pageText: String) {
+        if activeChatThreadId == nil {
+            openSplitPDFAndAIReview()
+        }
+        guard let thr = activeChatThreadId.flatMap({ tid in
+            memoryStore.threads.first(where: { $0.id == tid })
+        }) ?? memoryStore.threadsForPaper(paperHash: store.paperHash).first else {
+            return
+        }
+        let targetQ = selectedVoiceQuestionNumber ?? boundAnswerQNum
+        let msg = "请对照第 \(targetQ) 题与配套答案第 \(pageIndex) 页（已附当前答案页截图与文本），给我用独立算式卡片列式讲透最优解法与避坑点。"
+        let prompt = """
+        用户手动指定使用配套答案 PDF 第 \(pageIndex) 页作为参考发给你讲解第 \(targetQ) 题。
+        【当前答案页 OCR/文本摘录】
+        \(pageText)
+
+        请结合附带的答案页原图与我左侧原卷笔迹，用 ```formula 代码块逐行列式子对比讲解最优步骤与易错点。
+        """
+        sendInlineChatMessage(
+            msg,
+            promptOverride: prompt,
+            extraImages: pageImage.map { [$0] } ?? [],
+            thread: thr,
+            stageSize: lastStageSize
+        )
+    }
+
+    func sendInlineChatMessage(
+        _ text: String,
+        promptOverride: String? = nil,
+        extraImages: [Data] = [],
+        thread: QuestionChatThread,
+        stageSize: CGSize
+    ) {
         aiReviewConfig = AIReviewConfig.loadSaved()
         let channelLabel = aiReviewConfig.preferredMode.shortLabel
         let modelLabel: String
@@ -326,7 +359,9 @@ extension ExamWorkspaceView {
         }
         let targetQNum = matchedAnchor?.questionNumber ?? selectedVoiceQuestionNumber ?? 1
         let boundAnswerRes = boundAnswerExcerptResult(for: targetQNum)
-        if let ansImg = boundAnswerRes?.pageImage {
+        if !extraImages.isEmpty {
+            overlayImages.append(contentsOf: extraImages)
+        } else if let ansImg = boundAnswerRes?.pageImage {
             overlayImages.append(ansImg)
         }
 

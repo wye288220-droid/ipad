@@ -205,6 +205,31 @@ public enum BookChapterParser {
         return nil
     }
 
+    public struct AnswerPageContent: Sendable {
+        public let totalPages: Int
+        public let pageIndex: Int
+        public let text: String
+        public let pageImage: Data?
+    }
+
+    public static func renderAnswerPage(answerPDFData: Data, pageIndex: Int) -> AnswerPageContent? {
+        guard let document = PDFDocument(data: answerPDFData), document.pageCount > 0 else {
+            return nil
+        }
+        let clamped = min(max(1, pageIndex), document.pageCount)
+        guard let page = document.page(at: clamped - 1) else {
+            return nil
+        }
+        let raw = (page.string ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let display = raw.isEmpty ? "扫描版答案页 P\(clamped)（请查看上方页面图像或发给 AI 解析）" : raw
+        return AnswerPageContent(
+            totalPages: document.pageCount,
+            pageIndex: clamped,
+            text: String(display.prefix(1600)),
+            pageImage: renderAnswerPageJPEG(page: page)
+        )
+    }
+
     public static func renderAnswerPageJPEG(page: PDFPage, maxLongEdge: CGFloat = 1200.0) -> Data? {
         let box = page.bounds(for: .mediaBox)
         let w = max(100.0, box.width)

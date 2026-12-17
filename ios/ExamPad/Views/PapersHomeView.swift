@@ -22,13 +22,15 @@ public struct PapersHomeView: View {
     public let onOpenPaper: (_ record: PaperRecord, _ forceNewSession: Bool) -> Void
     public let onLoadBuiltInMockPaper: () -> Void
     public let onLaunchSpacedRedo: ((_ items: [SpacedReviewItem]) -> Void)?
+    public let onManageChapters: ((_ record: PaperRecord) -> Void)?
 
     @State private var searchText: String = ""
     @State private var showPdfImporter: Bool = false
     @State private var showBackupImporter: Bool = false
     @State private var showFileExporter: Bool = false
     @State private var exportDocument: BinaryExportDocument = BinaryExportDocument()
-    @State private var exportFilename: String = "exampad_library_backup.json"
+    @State private var exportFilename: String = "exampad_library_backup.zip"
+    @State private var exportContentType: UTType = .zip
     @State private var confirmDeletePaper: PaperRecord?
     @State private var feedbackBanner: String?
 
@@ -37,6 +39,7 @@ public struct PapersHomeView: View {
     @State private var showBindAnswerImporter: Bool = false
     @State private var redoLaunchSession: RedoLaunchSession?
     @State private var mistakeBookPayload: MistakeBookPreviewPayload?
+    @State private var localChapterPickerPaper: PaperRecord?
 
     public init(
         library: PaperLibrary,
@@ -45,7 +48,8 @@ public struct PapersHomeView: View {
         spacedReviewStore: SpacedReviewStore? = nil,
         onOpenPaper: @escaping (_ record: PaperRecord, _ forceNewSession: Bool) -> Void,
         onLoadBuiltInMockPaper: @escaping () -> Void,
-        onLaunchSpacedRedo: ((_ items: [SpacedReviewItem]) -> Void)? = nil
+        onLaunchSpacedRedo: ((_ items: [SpacedReviewItem]) -> Void)? = nil,
+        onManageChapters: ((_ record: PaperRecord) -> Void)? = nil
     ) {
         self.library = library
         self.themeSettings = themeSettings
@@ -54,6 +58,7 @@ public struct PapersHomeView: View {
         self.onOpenPaper = onOpenPaper
         self.onLoadBuiltInMockPaper = onLoadBuiltInMockPaper
         self.onLaunchSpacedRedo = onLaunchSpacedRedo
+        self.onManageChapters = onManageChapters
     }
 
     private var palette: ThemePalette {
@@ -112,7 +117,7 @@ public struct PapersHomeView: View {
         }
         .fileImporter(
             isPresented: $showBackupImporter,
-            allowedContentTypes: [.json],
+            allowedContentTypes: [.zip, .json],
             allowsMultipleSelection: false
         ) { result in
             handleBackupImport(result)
@@ -127,7 +132,7 @@ public struct PapersHomeView: View {
         .fileExporter(
             isPresented: $showFileExporter,
             document: exportDocument,
-            contentType: .json,
+            contentType: exportContentType,
             defaultFilename: exportFilename
         ) { res in
             switch res {
@@ -138,16 +143,39 @@ public struct PapersHomeView: View {
             }
         }
         .alert("确认删除该试卷？", isPresented: .constant(confirmDeletePaper != nil)) {
-            Button("取消", role: .cancel) { confirmDeletePaper = nil }
-            Button("删除", role: .destructive) {
-                if let p = confirmDeletePaper {
-                    try? library.deletePaper(paperHash: p.paperHash)
-                    feedbackBanner = "已从本地库删除：\(p.paperTitle)"
+            let assocCount = confirmDeletePaper.map { library.associatedSessionCount(forPaperHash: $0.paperHash) } ?? 0
+            if assocCount > 0 {
+                Button("仅删试卷（保留 \(assocCount) 场记录）", role: .destructive) {
+                    if let p = confirmDeletePaper {
+                        try? library.deletePaper(paperHash: p.paperHash, deleteAssociatedSessions: false)
+                        feedbackBanner = "已删除试卷（已保留 \(assocCount) 场历史记录）：\(p.paperTitle)"
+                    }
+                    confirmDeletePaper = nil
                 }
-                confirmDeletePaper = nil
+                Button("一并删除关联场次（\(assocCount) 场）", role: .destructive) {
+                    if let p = confirmDeletePaper {
+                        try? library.deletePaper(paperHash: p.paperHash, deleteAssociatedSessions: true)
+                        feedbackBanner = "已删除试卷及 \(assocCount) 场记录：\(p.paperTitle)"
+                    }
+                    confirmDeletePaper = nil
+                }
+            } else {
+                Button("删除", role: .destructive) {
+                    if let p = confirmDeletePaper {
+                        try? library.deletePaper(paperHash: p.paperHash, deleteAssociatedSessions: false)
+                        feedbackBanner = "已从本地库删除：\(p.paperTitle)"
+                    }
+                    confirmDeletePaper = nil
+                }
             }
+            Button("取消", role: .cancel) { confirmDeletePaper = nil }
         } message: {
-            Text(confirmDeletePaper?.paperTitle ?? "")
+            let assocCount = confirmDeletePaper.map { library.associatedSessionCount(forPaperHash: $0.paperHash) } ?? 0
+            if assocCount > 0 {
+                Text("\(confirmDeletePaper?.paperTitle ?? "")（关联 \(assocCount) 场作答记录，默认建议保留场次）")
+            } else {
+                Text(confirmDeletePaper?.paperTitle ?? "")
+            }
         }
         .sheet(item: $selectedPaperForAnswerKey) { paper in
             AnswerKeyImportSheet(
@@ -173,6 +201,21 @@ public struct PapersHomeView: View {
                 palette: palette
             ) { importedTitle in
                 feedbackBanner = "已将错题本导入本地试卷库：\(importedTitle)"
+            }
+        }
+        .overlay {
+            if let cmPaper = localChapterPickerPaper {
+                BookChapterPickerSheet(
+                    paper: cmPaper,
+                    library: library,
+                    palette: palette,
+                    onSelectChapter: { _, _ in
+                        localChapterPickerPaper = nil
+                    },
+                    onDismiss: {
+                        localChapterPickerPaper = nil
+                    }
+                )
             }
         }
     }
@@ -332,10 +375,10 @@ public struct PapersHomeView: View {
     private var actionButtonsRow: some View {
         HStack(spacing: 8) {
             Menu {
-                Button("导出完整备份 (.json)") {
+                Button("导出整库流式备份 (.zip)") {
                     exportLibraryBackup()
                 }
-                Button("从备份文件恢复 (.json)") {
+                Button("从备份恢复 (.zip / .json)") {
                     showBackupImporter = true
                 }
             } label: {
@@ -420,6 +463,25 @@ public struct PapersHomeView: View {
                                 .background(palette.activeBg.opacity(0.12))
                                 .cornerRadius(4)
                         }
+
+                        Button {
+                            if let onManageChapters {
+                                onManageChapters(paper)
+                            } else {
+                                localChapterPickerPaper = paper
+                            }
+                        } label: {
+                            Text("分章管理")
+                                .font(.system(size: 10.5, weight: .medium))
+                                .foregroundColor(palette.textPrimary)
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 2)
+                                .background(palette.muted)
+                                .cornerRadius(4)
+                                .overlay(RoundedRectangle(cornerRadius: 4).stroke(palette.border, lineWidth: 0.7))
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("manage_chapters_btn_\(paper.paperTitle)")
 
                         Button {
                             bindingAnswerToPaperHash = paper.paperHash
@@ -657,9 +719,16 @@ public struct PapersHomeView: View {
 
     private func exportLibraryBackup() {
         do {
-            let data = try library.exportBackupData()
-            exportDocument = BinaryExportDocument(data: data)
-            exportFilename = "exampad_library_backup.json"
+            let archiveURL = FileManager.default.temporaryDirectory
+                .appendingPathComponent("exampad_library_backup.zip")
+            try library.exportBackupArchive(
+                to: archiveURL,
+                liveDocsDirURL: LiveDocsStore.shared.directoryURL,
+                memoryDirURL: nil
+            )
+            exportDocument = BinaryExportDocument(fileURL: archiveURL)
+            exportFilename = "exampad_library_backup.zip"
+            exportContentType = .zip
             showFileExporter = true
         } catch {
             feedbackBanner = "导出备份失败：\(error.localizedDescription)"
@@ -671,13 +740,17 @@ public struct PapersHomeView: View {
         let accessed = url.startAccessingSecurityScopedResource()
         defer { if accessed { url.stopAccessingSecurityScopedResource() } }
 
-        guard let data = try? Data(contentsOf: url) else {
-            feedbackBanner = "备份文件读取失败"
-            return
-        }
         do {
-            let counts = try library.importBackupData(data)
-            feedbackBanner = "已恢复备份：新增试卷 \(counts.papersImported) 份，场次 \(counts.sessionsImported) 场"
+            let summary = try library.importBackupFile(
+                at: url,
+                liveDocsDirURL: LiveDocsStore.shared.directoryURL,
+                memoryDirURL: nil
+            )
+            if summary.liveDocsRestored > 0 {
+                LiveDocsStore.shared.reload()
+            }
+            let skipNote = summary.skippedNewerSessions > 0 ? "（跳过 \(summary.skippedNewerSessions) 个本地较新场次）" : ""
+            feedbackBanner = "已恢复备份：新增试卷 \(summary.papersImported) 份，场次 \(summary.sessionsImported) 场\(skipNote)"
         } catch {
             feedbackBanner = "恢复备份失败：\(error.localizedDescription)"
         }

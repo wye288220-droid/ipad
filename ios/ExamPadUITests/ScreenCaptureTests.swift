@@ -53,6 +53,7 @@ final class ScreenCaptureTests: XCTestCase {
         let voiceMic = app.buttons["ai_drawer_voice_mic_btn"].firstMatch
         XCTAssertTrue(voiceMic.waitForExistence(timeout: 10), "右侧 AI 分屏抽屉未打开")
         XCTAssertTrue(app.buttons["view_bound_answer_btn"].waitForExistence(timeout: 5), "已绑定答案后应出现「查看答案页」按钮")
+        XCTAssertTrue(app.buttons["drawer_share_review_pdf_btn"].waitForExistence(timeout: 5), "右侧 AI 抽屉应出现「分享PDF给AI」按钮")
         XCTAssertTrue(app.buttons["deposit_mother_formula_btn"].waitForExistence(timeout: 5), "AI 回复底部应出现「沉淀母式」按钮")
         Thread.sleep(forTimeInterval: 1.0)
         try captureAndSave(name: "02_v20_post_submit_split_logic_builder_formula.jpg")

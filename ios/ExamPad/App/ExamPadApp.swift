@@ -36,18 +36,39 @@ struct ExamPadApp: App {
             }
         }
         .onChange(of: scenePhase) { _, newPhase in
-            if newPhase == .background || newPhase == .inactive {
-                store.flush(force: true)
-                if store.startTs != nil {
-                    try? library.saveSessionSnapshot(store.makeSnapshot())
-                    HubSyncService.shared.triggerAutoSyncIfEnabled(
-                        library: library,
-                        memoryStore: memoryStore,
-                        latestQuestionId: store.activeQuestionId,
-                        dueReviewCount: spacedReviewStore.dueItems().count
-                    )
-                }
-            }
+            ExamPadAppLifecycle.handleScenePhaseTransition(
+                newPhase,
+                store: store,
+                library: library,
+                memoryStore: memoryStore,
+                dueReviewCount: spacedReviewStore.dueItems().count
+            )
+        }
+    }
+}
+
+public enum ExamPadAppLifecycle {
+    @MainActor
+    public static func handleScenePhaseTransition(
+        _ newPhase: ScenePhase,
+        store: SessionStore,
+        library: PaperLibrary,
+        memoryStore: LearningMemoryStore,
+        dueReviewCount: Int
+    ) {
+        guard newPhase == .background || newPhase == .inactive else { return }
+        if store.mode == .practice && store.startTs != nil && !store.ended && !store.isPaused {
+            store.pauseTimer()
+        }
+        store.flush(force: true)
+        if store.startTs != nil {
+            try? library.saveSessionSnapshot(store.makeSnapshot())
+            HubSyncService.shared.triggerAutoSyncIfEnabled(
+                library: library,
+                memoryStore: memoryStore,
+                latestQuestionId: store.activeQuestionId,
+                dueReviewCount: dueReviewCount
+            )
         }
     }
 }

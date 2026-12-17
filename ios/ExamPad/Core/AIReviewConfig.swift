@@ -111,7 +111,8 @@ public struct AIReviewConfig: Codable, Equatable, Sendable {
     public var recentCustomModels: [String: [String]]
 
     public static let storageKey = "exam_pad_ai_review_config_v1"
-    public static let defaultGatewayURL = "http://192.168.0.2:8788"
+    public static let defaultGatewayURL = ""
+    public static let gatewayURLPlaceholder = "http://<电脑局域网或 Tailscale 100.x IP>:8788"
     public static let allowedPauseThresholds: [Int] = [15, 30, 45, 60]
     public static let maxCustomModelsPerProvider = 6
 
@@ -490,6 +491,10 @@ public enum AIReviewError: LocalizedError, Equatable {
         case .missingAPIKey:
             return "未配置 API Key，请先在「接口设置」中保存密钥"
         case .invalidEndpointURL(let url):
+            let clean = url.trimmingCharacters(in: .whitespacesAndNewlines)
+            if clean.isEmpty {
+                return "未配置网关或接口地址，请填写电脑局域网 IP（如 http://192.168.x.x:8788）或 Tailscale 100.x 地址"
+            }
             return "接口地址无效：\(url)"
         case .invalidResponse(let detail):
             return "模型返回解析失败：\(detail)"
