@@ -121,6 +121,9 @@ public struct MainTabShellView: View {
                                 },
                                 onLaunchSpacedRedo: { dueItems in
                                     launchSpacedRedoInMainWorkspace(items: dueItems)
+                                },
+                                onManageChapters: { record in
+                                    chapterPickerPaper = record
                                 }
                             )
                         case .dashboard:

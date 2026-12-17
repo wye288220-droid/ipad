@@ -42,6 +42,8 @@
 	<string>用于在做题后口述解题思路路径，与笔迹数据对照进行 AI 复盘分析。</string>
 	<key>NSSpeechRecognitionUsageDescription</key>
 	<string>用于将你的口述解题思路实时转为文字，发送给所选 AI 进行卡点分析。</string>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>用于连接电脑端 ExamPad CLI 订阅网关或局域网/Tailscale 同步中心（192.168.x / 100.x），仅在局域网或私人虚拟专网内通信。</string>
 	<key>CFBundleURLTypes</key>
 	<array>
 		<dict>

@@ -23,15 +23,24 @@ public enum ZipWriter {
     }()
 
     public static func crc32(_ data: Data) -> UInt32 {
-        var crc: UInt32 = 0xFFFF_FFFF
-        for byte in data {
+        let updated = crc32Update(0xFFFF_FFFF, chunk: data)
+        return crc32Finalize(updated)
+    }
+
+    public static func crc32Update(_ seed: UInt32, chunk: Data) -> UInt32 {
+        var crc = seed
+        for byte in chunk {
             let idx = Int((crc ^ UInt32(byte)) & 0xFF)
             crc = crcTable[idx] ^ (crc >> 8)
         }
-        return crc ^ 0xFFFF_FFFF
+        return crc
     }
 
-    private static func dosTimeDate(_ date: Date) -> (dosTime: UInt16, dosDate: UInt16) {
+    public static func crc32Finalize(_ crc: UInt32) -> UInt32 {
+        crc ^ 0xFFFF_FFFF
+    }
+
+    public static func dosTimeDate(_ date: Date) -> (dosTime: UInt16, dosDate: UInt16) {
         let cal = Calendar(identifier: .gregorian)
         let comps = cal.dateComponents([.year, .month, .day, .hour, .minute, .second], from: date)
         let year = max(1980, comps.year ?? 1980)

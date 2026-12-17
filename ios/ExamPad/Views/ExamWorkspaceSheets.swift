@@ -6,17 +6,23 @@ import UniformTypeIdentifiers
 public struct BinaryExportDocument: FileDocument {
     public static var readableContentTypes: [UTType] { [.zip, .plainText, .json, .data] }
     public var data: Data
+    public var fileURL: URL?
 
-    public init(data: Data = Data()) {
+    public init(data: Data = Data(), fileURL: URL? = nil) {
         self.data = data
+        self.fileURL = fileURL
     }
 
     public init(configuration: ReadConfiguration) throws {
         self.data = configuration.file.regularFileContents ?? Data()
+        self.fileURL = nil
     }
 
     public func fileWrapper(configuration: WriteConfiguration) throws -> FileWrapper {
-        FileWrapper(regularFileWithContents: data)
+        if let fileURL, FileManager.default.fileExists(atPath: fileURL.path) {
+            return try FileWrapper(url: fileURL, options: .immediate)
+        }
+        return FileWrapper(regularFileWithContents: data)
     }
 }
 
