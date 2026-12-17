@@ -238,7 +238,7 @@ public enum UITestDemoSeeder {
             _ = tempStore.start()
 
             if isV20 {
-                // v2.0: 在第 1 页分布早(蓝)→中(紫)→晚(红)清晰时间序列，避开表头「同比增长」并执行真实命中的涂改返工与长停顿
+                // v2.0: 第 1 页分布早(蓝)→中(紫)→晚(红)清晰时间序列，含 1 次 >=30s 长停顿 + 右侧草稿同点位 2 次涂改热区 + 第 2 题笔迹位于右侧草稿留白区
                 let readStroke1: [StrokeSample] = [
                     StrokeSample(ts: startTs + 1_000, x: 676, y: 248, f: 0.45),
                     StrokeSample(ts: startTs + 1_300, x: 760, y: 248, f: 0.90),
@@ -247,47 +247,57 @@ public enum UITestDemoSeeder {
                 _ = tempStore.addStroke(samples: readStroke1, style: PenSlot.bold.defaultStyle(boldColorHex: "#1d4ed8"), layer: .onQuestion)
 
                 let readStroke2: [StrokeSample] = [
-                    StrokeSample(ts: startTs + 6_000, x: 1090, y: 368, f: 0.40),
-                    StrokeSample(ts: startTs + 6_400, x: 1185, y: 368, f: 0.88)
+                    StrokeSample(ts: startTs + 6_000, x: 1085, y: 452, f: 0.40),
+                    StrokeSample(ts: startTs + 6_400, x: 1185, y: 454, f: 0.88)
                 ]
                 _ = tempStore.addStroke(samples: readStroke2, style: PenSlot.fine.defaultStyle(), layer: .onQuestion)
 
-                // 停顿 11s（建模卡顿）-> 在右侧草稿区起笔并涂改返工
-                simOffsetMs = 17_000
+                // 停顿后在右侧草稿区同一热点连续起笔并涂改 2 次（触发红虚线返工框 + 涂改 2 笔徽标）
+                simOffsetMs = 39_000
                 _ = tempStore.addStroke(samples: [
-                    StrokeSample(ts: startTs + simOffsetMs, x: 1416, y: 535, f: 0.65),
-                    StrokeSample(ts: startTs + simOffsetMs + 300, x: 1538, y: 540, f: 0.95)
+                    StrokeSample(ts: startTs + simOffsetMs, x: 1420, y: 526, f: 0.65),
+                    StrokeSample(ts: startTs + simOffsetMs + 300, x: 1538, y: 530, f: 0.95)
                 ], style: PenSlot.fine.defaultStyle(), layer: .scratch)
-                _ = tempStore.eraseAtRect([1400, 520, 1555, 558])
+                _ = tempStore.eraseAtRect([1405, 514, 1552, 544])
 
-                simOffsetMs = 24_000
+                simOffsetMs = 44_000
                 _ = tempStore.addStroke(samples: [
-                    StrokeSample(ts: startTs + simOffsetMs, x: 1416, y: 580, f: 0.72),
-                    StrokeSample(ts: startTs + simOffsetMs + 400, x: 1566, y: 584, f: 1.00)
+                    StrokeSample(ts: startTs + simOffsetMs, x: 1420, y: 540, f: 0.65),
+                    StrokeSample(ts: startTs + simOffsetMs + 300, x: 1542, y: 544, f: 0.95)
+                ], style: PenSlot.fine.defaultStyle(), layer: .scratch)
+                _ = tempStore.eraseAtRect([1405, 524, 1556, 558])
+
+                // 长停顿（距第 2 笔 6.4s 约 48s >= 30s 默认阈值，触发橙色「停 48s」气泡与长停顿计数）后进入紫→红阶段推演
+                simOffsetMs = 54_000
+                _ = tempStore.addStroke(samples: [
+                    StrokeSample(ts: startTs + simOffsetMs, x: 1420, y: 598, f: 0.72),
+                    StrokeSample(ts: startTs + simOffsetMs + 400, x: 1564, y: 602, f: 1.00)
                 ], style: PenSlot.bold.defaultStyle(boldColorHex: "#111827"), layer: .scratch)
 
-                simOffsetMs = 36_000
+                simOffsetMs = 72_000
                 _ = tempStore.addStroke(samples: [
-                    StrokeSample(ts: startTs + simOffsetMs, x: 1416, y: 625, f: 0.60),
-                    StrokeSample(ts: startTs + simOffsetMs + 350, x: 1545, y: 628, f: 0.92)
+                    StrokeSample(ts: startTs + simOffsetMs, x: 1420, y: 648, f: 0.60),
+                    StrokeSample(ts: startTs + simOffsetMs + 350, x: 1548, y: 652, f: 0.92)
                 ], style: PenSlot.bold.defaultStyle(boldColorHex: "#1d4ed8"), layer: .scratch)
 
-                simOffsetMs = 46_000
+                simOffsetMs = 90_000
                 _ = tempStore.addStroke(samples: [
-                    StrokeSample(ts: startTs + simOffsetMs, x: 920, y: 620, f: 0.40),
-                    StrokeSample(ts: startTs + simOffsetMs + 200, x: 942, y: 636, f: 1.00),
-                    StrokeSample(ts: startTs + simOffsetMs + 400, x: 976, y: 604, f: 0.50)
-                ], style: PenSlot.bold.defaultStyle(boldColorHex: "#dc2626"), layer: .onQuestion)
+                    StrokeSample(ts: startTs + simOffsetMs, x: 1495, y: 682, f: 0.45),
+                    StrokeSample(ts: startTs + simOffsetMs + 200, x: 1516, y: 698, f: 1.00),
+                    StrokeSample(ts: startTs + simOffsetMs + 400, x: 1548, y: 666, f: 0.55)
+                ], style: PenSlot.bold.defaultStyle(boldColorHex: "#dc2626"), layer: .scratch)
 
-                simOffsetMs = 52_000
+                simOffsetMs = 92_000
                 _ = tempStore.selectAnswer(.A) // 第 1 题错选 A（正解 B）
 
-                // 第 2 题：真实命中的 2 次擦除 + 终稿红笔
+                // 第 2 题：置于右侧草稿空白区（避开题干 "2025" 文字），呈现梯度终点纯红末笔
                 _ = tempStore.switchToQuestion("q002", isRollback: false)
-                _ = tempStore.addStroke(samples: [StrokeSample(ts: startTs + 58_000, x: 700, y: 760), StrokeSample(ts: startTs + 58_300, x: 780, y: 762)], style: PenSlot.fine.defaultStyle())
-                _ = tempStore.eraseAtRect([685, 745, 795, 778])
-                _ = tempStore.addStroke(samples: [StrokeSample(ts: startTs + 66_000, x: 700, y: 790), StrokeSample(ts: startTs + 66_300, x: 790, y: 792)], style: PenSlot.bold.defaultStyle(boldColorHex: "#1d4ed8"))
-                simOffsetMs = 148_000
+                simOffsetMs = 104_000
+                _ = tempStore.addStroke(samples: [
+                    StrokeSample(ts: startTs + simOffsetMs, x: 1420, y: 786, f: 0.50),
+                    StrokeSample(ts: startTs + simOffsetMs + 350, x: 1546, y: 790, f: 0.96)
+                ], style: PenSlot.bold.defaultStyle(boldColorHex: "#dc2626"), layer: .scratch)
+                simOffsetMs = 112_000
                 _ = tempStore.selectAnswer(.B)
             } else {
                 // 1) 粗笔默认黑/白槽（#111827，在黑夜模式中渲染为真实纯白 #F4F4F5 钢笔笔迹）— 在第 1 页右半部分演示起收笔锋

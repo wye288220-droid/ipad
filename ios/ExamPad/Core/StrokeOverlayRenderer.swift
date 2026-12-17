@@ -234,6 +234,7 @@ public enum StrokeOverlayRenderer {
         return paper.slices.first.map { [$0] } ?? []
     }
 
+    /// 对反复涂改重灾题生成「涂改前 vs 最终」左右对比图 JPEG（解决多次擦写叠成一团难以看清的问题）
     public static func renderBeforeAfterReworkStrip(
         paper: LoadedPDFPaper?,
         summary: ExamAnalyticsSummary,
@@ -556,7 +557,7 @@ public enum StrokeOverlayRenderer {
             // 5.8 ①②③ 场景剧本步骤圆形高对比度角标（向空白处微偏防压字 + 碰撞错位 >= 24pt）
             let visibleSteps = sceneSteps.filter { renderCanvasRect.insetBy(dx: -24, dy: -24).contains($0.anchorPoint) }
             for (localIdx, step) in visibleSteps.enumerated() {
-                let displayNum = (visibleSteps.count == sceneSteps.count) ? step.stepIndex : (localIdx + 1)
+                let displayNum = localIdx + 1
                 let diameter: CGFloat = 22
                 let baseX = min(renderCanvasRect.maxX - diameter - 6, max(renderCanvasRect.minX + 6, step.anchorPoint.x - 24))
                 let baseY = max(renderCanvasRect.minY + 6, min(renderCanvasRect.maxY - diameter - 6, step.anchorPoint.y - 24))
