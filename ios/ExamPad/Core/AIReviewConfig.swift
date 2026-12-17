@@ -89,7 +89,7 @@ public enum AIAPIProvider: String, CaseIterable, Codable, Identifiable, Sendable
     }
 
     public static let openAICompatibleQuickPresets: [(name: String, baseURL: String, defaultModel: String)] = [
-        ("Kimi", "https://api.moonshot.cn/v1", "moonshot-v1-8k"),
+        ("Kimi", "https://api.moonshot.cn/v1", "kimi-k3.1-pro"),
         ("OpenAI", "https://api.openai.com/v1", "gpt-4o"),
         ("OpenRouter", "https://openrouter.ai/api/v1", "openai/gpt-4o"),
         ("硅基流动", "https://api.siliconflow.cn/v1", "deepseek-ai/DeepSeek-V3"),
@@ -506,12 +506,14 @@ public enum AIReviewError: LocalizedError, Equatable {
 
     public static func actionableHint(for statusCode: Int) -> String {
         switch statusCode {
+        case 400:
+            return "（请求参数不兼容，若涉及 temperature 或模型限制请切换在役模型后重试）"
         case 401:
-            return "（密钥无效或未授权，请检查 API Key 是否完整）"
+            return "（密钥无效或未授权，请检查 API Key 是否完整及接口站区是否匹配）"
         case 402:
-            return "（账户余额不足，DeepSeek API 需在开放平台充值，与网页免费版分开计费）"
+            return "（账户余额不足，DeepSeek / Kimi 等开放平台 API 需在对应开放平台充值，与网页或 App 会员分开计费）"
         case 404:
-            return "（接口地址或模型名称不存在，建议先点「拉取模型」或使用 deepseek-chat）"
+            return "（接口地址或模型名称不存在，建议先点「拉取模型」切换当前在役模型）"
         case 429:
             return "（请求过于频繁或额度受限，请稍后重试）"
         default:
