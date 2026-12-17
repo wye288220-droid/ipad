@@ -548,14 +548,18 @@ public enum UITestDemoSeeder {
 
                 3. **【工程误差预算估算】**：选项间距 ≥ 0.7 个百分点，直接两位精减即唯一锁定 B。
 
-                4. **【做题场景与三段耗时复盘】**：你在第 1 题耗时 42s（读题找数 12s + 建模停顿 11s + 草稿计算 19s），可 点右下角「沉淀母式」写入活文档。
+                4. **【做题场景与三段耗时复盘】**：对照底板 `① 读题标数 → ② 建模停顿 11s → ③ 草稿返工`，卡顿集中在逆向基准确认，建议下轮强制圈画「比」字前主体。
                 """ : """
+                结合左侧第 1 题 PDF 材料与你的蓝→红手写草稿：你在草稿区先写出 `16.4% - 15.7%` 方向找对，但在选项框前犹豫停顿。
+
                 ```formula
-                列式：2024年比重 - 2025年比重 = 15.7% - 16.4% = -0.7%
-                步骤1：先定方向 → 问 2024 年比 2025 年（逆向基准）
-                步骤2：截位直减 → 15.7 - 16.4 = -0.7 个百分点（下降 0.7）
+                列式：2024年比重 = 2025年比重 - 两期比重变化量
+                代入：2025年 = 16.4%，2024年(上年同期) = 15.7%
+                差值：15.7% - 16.4% = -0.7%（下降 0.7 个百分点）
+                答案：B. 下降 0.7 个百分点
                 ```
-                结论：无需繁琐通分，直接使用增量对比规则即锁定 **B**（与右侧标注笔迹一致）。
+
+                **防错要点**：题干问「2024 年与 2025 年相比」，以 2025 年为基期，15.7% < 16.4% 直接锁定 **下降 0.7 个百分点**。
                 """,
                 channelLabel: "API 直连",
                 modelLabel: "deepseek-chat"
@@ -569,7 +573,7 @@ public enum UITestDemoSeeder {
         spacedReviewStore: SpacedReviewStore?,
         now: Date
     ) {
-        if let answerKeyStore, !answerKeyStore.hasAnswerKey(for: loadedMock.paperHash) {
+        if let answerKeyStore, answerKeyStore.record(for: loadedMock.paperHash) == nil {
             let parsed = AnswerKeyParser.extractFromPDF(document: loadedMock.document)
             let fallback: [String: AnswerOption] = [
                 "q001": .B,
