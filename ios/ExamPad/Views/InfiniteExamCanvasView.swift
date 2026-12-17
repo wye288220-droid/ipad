@@ -53,6 +53,40 @@ public struct InfiniteExamCanvasView: UIViewRepresentable {
     public let onSelectAIAnnotateRect: (CGRect) -> Void
     public let onTapAnnotationPin: (String) -> Void
     public let onStatusMessage: (String) -> Void
+    public let onTogglePencilEraser: (() -> Void)?
+
+    public nonisolated static func zoomTier(for zoomScale: Double) -> Int {
+        if zoomScale < 1.35 { return 1 }
+        if zoomScale <= 2.2 { return 2 }
+        return 3
+    }
+
+    public nonisolated static func pageCacheKey(pageIndex: Int, zoomScale: Double) -> String {
+        "\(pageIndex)_\(zoomTier(for: zoomScale))"
+    }
+
+    public nonisolated static func renderScale(forZoomTier tier: Int, screenScale: Double) -> CGFloat {
+        switch tier {
+        case 1: return CGFloat(min(2.2, max(1.5, screenScale)))
+        case 2: return CGFloat(min(3.5, max(2.2, screenScale * 1.5)))
+        default: return CGFloat(min(4.5, max(3.0, screenScale * 2.0)))
+        }
+    }
+
+    public nonisolated static func toggledToolForPencilDoubleTap(
+        currentTool: WorkspaceTool,
+        lastDrawingTool: WorkspaceTool
+    ) -> (nextTool: WorkspaceTool, rememberedDrawingTool: WorkspaceTool) {
+        let validDrawingTools: Set<WorkspaceTool> = [.fine, .bold, .highlighter]
+        let fallbackDrawing = validDrawingTools.contains(lastDrawingTool) ? lastDrawingTool : .fine
+        if currentTool == .eraser {
+            return (fallbackDrawing, fallbackDrawing)
+        }
+        if validDrawingTools.contains(currentTool) {
+            return (.eraser, currentTool)
+        }
+        return (currentTool, fallbackDrawing)
+    }
 
     public init(
         store: SessionStore,
@@ -74,7 +108,8 @@ public struct InfiniteExamCanvasView: UIViewRepresentable {
         onSelectFloatRect: @escaping (CGRect) -> Void,
         onSelectAIAnnotateRect: @escaping (CGRect) -> Void = { _ in },
         onTapAnnotationPin: @escaping (String) -> Void = { _ in },
-        onStatusMessage: @escaping (String) -> Void
+        onStatusMessage: @escaping (String) -> Void,
+        onTogglePencilEraser: (() -> Void)? = nil
     ) {
         self.store = store
         self.activeTool = activeTool
@@ -96,6 +131,7 @@ public struct InfiniteExamCanvasView: UIViewRepresentable {
         self.onSelectAIAnnotateRect = onSelectAIAnnotateRect
         self.onTapAnnotationPin = onTapAnnotationPin
         self.onStatusMessage = onStatusMessage
+        self.onTogglePencilEraser = onTogglePencilEraser
     }
 
     public func makeCoordinator() -> Coordinator {
@@ -130,6 +166,9 @@ public struct InfiniteExamCanvasView: UIViewRepresentable {
         pkCanvas.isScrollEnabled = false
         Self.configurePKCanvasAppearance(pkCanvas)
         pkCanvas.delegate = context.coordinator
+        let pencilInteraction = UIPencilInteraction()
+        pencilInteraction.delegate = context.coordinator
+        pkCanvas.addInteraction(pencilInteraction)
         container.addSubview(pkCanvas)
 
         let aiOverlay = PassThroughOverlayView(frame: container.bounds)
@@ -272,7 +311,7 @@ public struct InfiniteExamCanvasView: UIViewRepresentable {
     }
 
     @MainActor
-    public final class Coordinator: NSObject, UIScrollViewDelegate, PKCanvasViewDelegate {
+    public final class Coordinator: NSObject, UIScrollViewDelegate, PKCanvasViewDelegate, UIPencilInteractionDelegate {
         var parent: InfiniteExamCanvasView
         weak var scrollView: UIScrollView?
         weak var containerView: UIView?
@@ -300,7 +339,7 @@ public struct InfiniteExamCanvasView: UIViewRepresentable {
             let paperHash: String?
             let sliceCount: Int
             let theme: AppAppearanceTheme
-            let zoomQ: Int
+            let zoomTier: Int
             let offXQ: Int
             let offYQ: Int
             let widthQ: Int
@@ -313,7 +352,8 @@ public struct InfiniteExamCanvasView: UIViewRepresentable {
         private var loadedSessionId: String?
         private var seamlessBackdropView: UIView?
         private var pageViews: [Int: UIImageView] = [:]
-        private let pageCache = NSCache<NSNumber, UIImage>()
+        private let pageCache = NSCache<NSString, UIImage>()
+        private var lastRenderedTier: Int = 1
         var lastOverlaySignature: String = ""
         private var lastToolConfigSignature: ToolConfigSignature?
         private var lastVisibleTileSignature: VisibleTileSignature?
@@ -333,7 +373,7 @@ public struct InfiniteExamCanvasView: UIViewRepresentable {
         init(parent: InfiniteExamCanvasView) {
             self.parent = parent
             super.init()
-            self.pageCache.countLimit = 8
+            self.pageCache.countLimit = 18
         }
 
         func applyThemeIfNeeded(_ theme: AppAppearanceTheme, store: SessionStore) {
@@ -442,11 +482,13 @@ public struct InfiniteExamCanvasView: UIViewRepresentable {
 
         func updateVisiblePDFTiles(store: SessionStore, force: Bool = false) {
             guard let scrollView, let paper = store.loadedPDF else { return }
+            let zoom = max(0.35, Double(scrollView.zoomScale))
+            let tier = InfiniteExamCanvasView.zoomTier(for: zoom)
             let tileSig = VisibleTileSignature(
                 paperHash: paper.paperHash,
                 sliceCount: paper.slices.count,
                 theme: currentTheme,
-                zoomQ: Int((scrollView.zoomScale * 100.0).rounded()),
+                zoomTier: tier,
                 offXQ: Int((scrollView.contentOffset.x / 16.0).rounded()),
                 offYQ: Int((scrollView.contentOffset.y / 16.0).rounded()),
                 widthQ: Int(scrollView.bounds.width.rounded()),
@@ -456,21 +498,21 @@ public struct InfiniteExamCanvasView: UIViewRepresentable {
                 return
             }
             lastVisibleTileSignature = tileSig
+            lastRenderedTier = tier
 
-            let zoom = max(0.35, scrollView.zoomScale)
             let visCanvas = CGRect(
-                x: scrollView.contentOffset.x / zoom,
-                y: scrollView.contentOffset.y / zoom,
-                width: max(400, scrollView.bounds.width) / zoom,
-                height: max(400, scrollView.bounds.height) / zoom
+                x: scrollView.contentOffset.x / CGFloat(zoom),
+                y: scrollView.contentOffset.y / CGFloat(zoom),
+                width: max(400, scrollView.bounds.width) / CGFloat(zoom),
+                height: max(400, scrollView.bounds.height) / CGFloat(zoom)
             ).insetBy(dx: -300, dy: -700)
 
-            let renderScale = min(3.0, max(1.5, UIScreen.main.scale * min(zoom, 1.5)))
+            let renderScale = InfiniteExamCanvasView.renderScale(forZoomTier: tier, screenScale: Double(UIScreen.main.scale))
             for slice in paper.slices {
                 let pageIndex = slice.block.pageIndex
                 guard let iv = pageViews[pageIndex] else { continue }
                 if slice.canvasCGRect.intersects(visCanvas) {
-                    let cacheKey = NSNumber(value: pageIndex)
+                    let cacheKey = InfiniteExamCanvasView.pageCacheKey(pageIndex: pageIndex, zoomScale: zoom) as NSString
                     if let cached = pageCache.object(forKey: cacheKey) {
                         if iv.image !== cached { iv.image = cached }
                     } else if let img = PDFStripRenderer.renderSlice(document: paper.document, slice: slice, scale: renderScale, theme: currentTheme) {
@@ -610,6 +652,17 @@ public struct InfiniteExamCanvasView: UIViewRepresentable {
         public func scrollViewDidEndZooming(_ scrollView: UIScrollView, with view: UIView?, atScale scale: CGFloat) {
             enforceSoftBounds(scrollView)
             syncViewportState(scrollView, emitEvent: true)
+            let nextTier = InfiniteExamCanvasView.zoomTier(for: Double(scrollView.zoomScale))
+            if nextTier != lastRenderedTier {
+                updateVisiblePDFTiles(store: parent.store, force: true)
+            }
+        }
+
+        // MARK: - UIPencilInteractionDelegate
+        public nonisolated func pencilInteractionDidTap(_ interaction: UIPencilInteraction) {
+            Task { @MainActor [weak self] in
+                self?.parent.onTogglePencilEraser?()
+            }
         }
 
         private func enforceSoftBounds(_ scrollView: UIScrollView) {

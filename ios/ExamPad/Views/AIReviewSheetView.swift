@@ -73,10 +73,6 @@ public struct AIReviewSheetView: View {
         selectedQuestionScope == "ALL" ? .fullSession : .singleQuestion(selectedQuestionScope)
     }
 
-    private var keySavedForCurrentProvider: Bool {
-        keychain.hasKey(for: config.apiProvider)
-    }
-
     public var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
@@ -140,6 +136,9 @@ public struct AIReviewSheetView: View {
                 let isSelected = selectedTab == tab
                 Button {
                     selectedTab = tab
+                    if tab == .memory {
+                        customNotesDraft = memoryStore.userCustomNotes
+                    }
                 } label: {
                     Text(tab.label)
                         .font(.system(size: 13, weight: isSelected ? .semibold : .medium))
@@ -380,7 +379,8 @@ public struct AIReviewSheetView: View {
     private var cliGatewayActionsCard: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
-                Text("CLI 订阅网关直连（\(config.cliBackend.label) · \(config.gatewayURL)）")
+                let shownGateway = config.gatewayURL.trimmingCharacters(in: .whitespacesAndNewlines)
+                Text("CLI 订阅网关直连（\(config.cliBackend.label) · \(shownGateway.isEmpty ? "未填写地址" : shownGateway)）")
                     .font(.system(size: 11.5, weight: .semibold))
                     .foregroundColor(palette.textSecondary)
                     .lineLimit(1)
