@@ -243,7 +243,10 @@ public struct BookChapterPickerSheet: View {
                             }
                         }
 
-                        Text("P\(ch.startPage)–P\(ch.endPage)（共 \(max(1, ch.endPage - ch.startPage + 1)) 页）" + (latest == nil ? " · 未作答" : (latest?.endTs == nil ? " · 点击恢复继续" : " · 点击进入复盘")))
+                        let spanLabel = ch.startPage == ch.endPage
+                            ? "P\(ch.startPage)（共 1 页）"
+                            : "P\(ch.startPage)–P\(ch.endPage)（共 \(max(1, ch.endPage - ch.startPage + 1)) 页）"
+                        Text(spanLabel + (latest == nil ? " · 未作答" : (latest?.endTs == nil ? " · 点击恢复继续" : " · 点击进入复盘")))
                             .font(.system(size: 11.5))
                             .monospacedDigit()
                             .foregroundColor(palette.textSecondary)
