@@ -904,7 +904,11 @@ public final class SessionStore: ObservableObject {
         lines.append("## 逐页与逐题原题文本及答案核对")
 
         if anchors.isEmpty {
-            lines.append("- 暂未识别到具体题号锚点；请直接对照 `annotated_review.pdf` 与上方时间轴场景剧本查看作答轨迹。")
+            if hasPDF {
+                lines.append("- 暂未识别到具体题号锚点；请直接对照 `annotated_review.pdf` 与上方时间轴场景剧本查看作答轨迹。")
+            } else {
+                lines.append("- 本次导出未关联原始 PDF 底板，已保留 `session.json`、`events.jsonl` 与上方三段耗时/场景剧本。")
+            }
         } else {
             let anchorsByPage = Dictionary(grouping: anchors, by: \.pageIndex)
             for pageIdx in anchorsByPage.keys.sorted() {
