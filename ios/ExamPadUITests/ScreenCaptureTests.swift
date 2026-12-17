@@ -8,41 +8,35 @@ final class ScreenCaptureTests: XCTestCase {
 
     @MainActor
     func testCaptureFourScreenshots() throws {
-        // 1. 黑夜模式进入新 PDF 弹出三模式选择弹窗（01_v19_dark_mode_launch_modal.jpg）
-        let darkApp = XCUIApplication()
-        darkApp.launchArguments = ["-UITestV19DarkLaunchModal"]
-        darkApp.launch()
-        XCUIDevice.shared.orientation = .landscapeLeft
-
-        let launchModal = darkApp.otherElements["exam_mode_launch_sheet"].firstMatch
-        XCTAssertTrue(launchModal.waitForExistence(timeout: 20), "黑夜模式进入新 PDF 未弹出三模式选择弹窗")
-        let strictCard = darkApp.buttons["launch_mode_card_strict_exam"].firstMatch
-        if strictCard.waitForExistence(timeout: 5) {
-            strictCard.tap()
-        }
-        let startBtn = darkApp.buttons["launch_mode_start_btn"].firstMatch
-        XCTAssertTrue(startBtn.waitForExistence(timeout: 8), "三模式弹窗缺少「开始做题」按钮")
-        Thread.sleep(forTimeInterval: 1.0)
-        try captureAndSave(name: "01_v19_dark_mode_launch_modal.jpg")
-        darkApp.terminate()
-
-        // 2. 答题进行中的干净做题画布：无语音复盘按钮、顶底栏 0pt 未移位、笔迹正常渲染（02_v19_clean_exam_canvas_no_voice.jpg）
         let app = XCUIApplication()
-        app.launchArguments = ["-UITestV19SeedDemo"]
+        app.launchArguments = ["-UITestV20SeedDemo"]
         app.launch()
         XCUIDevice.shared.orientation = .landscapeLeft
 
+        // 1. 分章书选择子窗口 + 默认最近优先 + 实心绿圆圈白色数字计数 + 绑定答案状态（01_v20_book_chapter_picker_green_badges.jpg）
+        let openBookBtn = app.buttons["open_paper_资料分析逻辑母式 1000 题.pdf"].firstMatch
+        scrollUntilHittable(openBookBtn, in: app)
+        XCTAssertTrue(openBookBtn.waitForExistence(timeout: 20), "未找到分章书本入口")
+        openBookBtn.tap()
+
+        let chapterSheet = app.otherElements["book_chapter_picker_sheet"].firstMatch
+        XCTAssertTrue(chapterSheet.waitForExistence(timeout: 12), "点击分章书未弹出章节选择子窗口")
+        Thread.sleep(forTimeInterval: 1.0)
+        try captureAndSave(name: "01_v20_book_chapter_picker_green_badges.jpg")
+
+        let closePickerBtn = app.buttons["close_chapter_picker_btn"].firstMatch
+        XCTAssertTrue(closePickerBtn.waitForExistence(timeout: 6), "章节选择弹窗缺少关闭按钮")
+        closePickerBtn.tap()
+
+        // 2. 打开《模拟行测样卷.pdf》并提前交卷 -> 左 PDF 右 AI 逻辑构建者分屏复盘（02_v20_post_submit_split_logic_builder_formula.jpg）
         let openPaperBtn = app.buttons["open_paper_模拟行测样卷.pdf"].firstMatch
-        XCTAssertTrue(openPaperBtn.waitForExistence(timeout: 20), "试卷库进入做题按钮未出现")
+        scrollUntilHittable(openPaperBtn, in: app, scrollDownFirst: true)
+        XCTAssertTrue(openPaperBtn.waitForExistence(timeout: 15), "未找到模拟行测样卷入口")
         openPaperBtn.tap()
 
         let backBtn = app.buttons["返回"].firstMatch
         XCTAssertTrue(backBtn.waitForExistence(timeout: 15), "未能进入做题工作区")
-        Thread.sleep(forTimeInterval: 1.2)
-        XCTAssertFalse(app.buttons["canvas_inline_voice_btn"].exists, "答题进行中不应显示右下角语音复盘按钮")
-        try captureAndSave(name: "02_v19_clean_exam_canvas_no_voice.jpg")
 
-        // 3. 交卷后「左 PDF · 右 AI」分屏复盘界面：左 PDF 聚焦到目标题号+笔迹，右 AI 窗口展示语音输入与列式步骤卡片（03_v19_post_submit_split_pdf_ai_formula.jpg）
         let timerBtn = app.buttons["workspace_timer_btn"].firstMatch
         XCTAssertTrue(timerBtn.waitForExistence(timeout: 8), "顶部计时按钮未找到")
         timerBtn.tap()
@@ -51,9 +45,6 @@ final class ScreenCaptureTests: XCTestCase {
         XCTAssertTrue(earlySubmitBtn.waitForExistence(timeout: 8), "提前交卷按钮未出现")
         earlySubmitBtn.tap()
 
-        let voiceBtn = app.buttons["canvas_inline_voice_btn"].firstMatch
-        XCTAssertTrue(voiceBtn.waitForExistence(timeout: 8), "交卷后未出现右下角语音复盘按钮")
-
         timerBtn.tap()
         let splitReviewBtn = app.buttons["open_split_ai_btn"].firstMatch
         XCTAssertTrue(splitReviewBtn.waitForExistence(timeout: 8), "交卷态未出现「打开左 PDF 右 AI 复盘」按钮")
@@ -61,31 +52,67 @@ final class ScreenCaptureTests: XCTestCase {
 
         let voiceMic = app.buttons["ai_drawer_voice_mic_btn"].firstMatch
         XCTAssertTrue(voiceMic.waitForExistence(timeout: 10), "右侧 AI 分屏抽屉未打开")
-        Thread.sleep(forTimeInterval: 1.2)
-        try captureAndSave(name: "03_v19_post_submit_split_pdf_ai_formula.jpg")
+        XCTAssertTrue(app.buttons["view_bound_answer_btn"].waitForExistence(timeout: 5), "已绑定答案后应出现「查看答案页」按钮")
+        XCTAssertTrue(app.buttons["deposit_mother_formula_btn"].waitForExistence(timeout: 5), "AI 回复底部应出现「沉淀母式」按钮")
+        Thread.sleep(forTimeInterval: 1.0)
+        try captureAndSave(name: "02_v20_post_submit_split_logic_builder_formula.jpg")
 
-        // 返回主界面并切换至「模型与记忆」
+        // 4. 点更多 -> 底板与场景剧本预览窗（04_v20_annotated_storyboard_preview.jpg）
+        let moreBtn = app.buttons["更多"].firstMatch
+        XCTAssertTrue(moreBtn.waitForExistence(timeout: 8), "更多菜单按钮未找到")
+        moreBtn.tap()
+
+        let storyboardItem = app.buttons["底板与场景剧本预览"].firstMatch
+        XCTAssertTrue(storyboardItem.waitForExistence(timeout: 8), "更多菜单缺少「底板与场景剧本预览」入口")
+        storyboardItem.tap()
+
+        let storyboardSheet = app.otherElements["annotated_storyboard_preview_sheet"].firstMatch
+        XCTAssertTrue(storyboardSheet.waitForExistence(timeout: 12), "底板与场景剧本预览窗未弹出")
+        Thread.sleep(forTimeInterval: 1.0)
+        try captureAndSave(name: "04_v20_annotated_storyboard_preview.jpg")
+
+        let closePreviewBtn = app.buttons["close_storyboard_preview_btn"].firstMatch
+        if closePreviewBtn.waitForExistence(timeout: 5) {
+            closePreviewBtn.tap()
+        } else {
+            let fallbackClose = app.buttons["关闭"].firstMatch
+            if fallbackClose.waitForExistence(timeout: 3) {
+                fallbackClose.tap()
+            }
+        }
+
+        // 返回主界面并切到「模型与记忆」Tab -> 展示外置活文档三件套 + Kimi 预设 + CLI 连接指引（03_v20_live_docs_and_kimi_preset.jpg）
         backBtn.tap()
         let modelTabBtn = app.buttons["模型与记忆"].firstMatch
         XCTAssertTrue(modelTabBtn.waitForExistence(timeout: 10), "底部「模型与记忆」Tab 按钮未出现")
         modelTabBtn.tap()
 
-        // 4. 点击「保存 API 配置」后自动高亮「当前通道：API 直连」与状态徽章（04_v19_api_direct_auto_enabled.jpg）
-        let saveApiBtn = app.buttons["save_api_config_btn"].firstMatch
-        XCTAssertTrue(saveApiBtn.waitForExistence(timeout: 10), "「保存 API 配置」按钮未出现")
-        var scrollAttempts = 0
-        while !saveApiBtn.isHittable && scrollAttempts < 3 {
-            app.scrollViews.firstMatch.swipeUp(velocity: .slow)
-            scrollAttempts += 1
-        }
-        saveApiBtn.tap()
+        let liveDocsCard = app.otherElements["live_docs_editor_card"].firstMatch
+        XCTAssertTrue(liveDocsCard.waitForExistence(timeout: 10), "外置活文档三件套卡片未出现")
 
-        let activeBadge = app.staticTexts["api_channel_active_badge"].firstMatch
-        XCTAssertTrue(activeBadge.waitForExistence(timeout: 8), "保存 API 配置后未自动高亮「通道已开启 · 已存 Key」徽章")
-        let topChannelText = app.staticTexts["当前通道：API 直连"].firstMatch
-        XCTAssertTrue(topChannelText.waitForExistence(timeout: 5), "右上角未自动切为「当前通道：API 直连」")
-        Thread.sleep(forTimeInterval: 0.8)
-        try captureAndSave(name: "04_v19_api_direct_auto_enabled.jpg")
+        let openAICompatBtn = app.buttons["OpenAI 兼容"].firstMatch
+        scrollUntilHittable(openAICompatBtn, in: app)
+        if openAICompatBtn.waitForExistence(timeout: 6) {
+            openAICompatBtn.tap()
+        }
+        let kimiBtn = app.buttons["Kimi"].firstMatch
+        if kimiBtn.waitForExistence(timeout: 5) {
+            kimiBtn.tap()
+        }
+        XCTAssertTrue(app.buttons["cli_gateway_guide_btn"].waitForExistence(timeout: 5), "CLI 网关卡片缺少「连接指引」按钮")
+        Thread.sleep(forTimeInterval: 1.0)
+        try captureAndSave(name: "03_v20_live_docs_and_kimi_preset.jpg")
+    }
+
+    private func scrollUntilHittable(_ element: XCUIElement, in app: XCUIApplication, scrollDownFirst: Bool = false) {
+        if scrollDownFirst && !element.isHittable {
+            app.scrollViews.firstMatch.swipeDown(velocity: .fast)
+        }
+        var attempts = 0
+        while !element.isHittable && attempts < 4 {
+            app.scrollViews.firstMatch.swipeUp(velocity: .slow)
+            attempts += 1
+        }
     }
 
     private func captureAndSave(name: String) throws {
