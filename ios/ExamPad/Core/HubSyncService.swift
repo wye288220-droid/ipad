@@ -25,6 +25,15 @@ public struct SyncThreadItem: Codable, Equatable, Sendable {
     public let lastMessagePreview: String
 }
 
+/// 同步到 ExamPad Hub 的书本分章进度（对应 UI 绿圆圈完成计数）
+public struct BookChapterProgressItem: Codable, Equatable, Sendable {
+    public let paperHash: String
+    public let paperTitle: String
+    public let chapterId: String
+    public let chapterTitle: String
+    public let completedCount: Int
+}
+
 /// 跨助手（MCP / OpenAPI）消费的结构化、脱敏学习快照（严禁包含任何 API Key 或网关口令）
 public struct StudySyncSnapshot: Codable, Equatable, Sendable {
     public let schemaVersion: Int
@@ -50,6 +59,8 @@ public struct StudySyncSnapshot: Codable, Equatable, Sendable {
     public let latestAccuracyPercent: Double?
     public let typeMastery: [TypeMasteryRecord]?
     public let voiceDiscussions: [VoiceDiscussionEntry]?
+    public let liveDocsSummary: [String: String]?
+    public let bookChapterProgress: [BookChapterProgressItem]?
 }
 
 public enum HubSyncSettings {
@@ -134,8 +145,10 @@ public final class HubSyncService: ObservableObject {
 
     public static func buildMCPAddress(from gatewayURL: String) -> String {
         let trimmed = gatewayURL.trimmingCharacters(in: .whitespacesAndNewlines)
-        let base = trimmed.isEmpty ? AIReviewConfig.defaultGatewayURL : trimmed
-        let cleaned = base.hasSuffix("/") ? String(base.dropLast()) : base
+        guard !trimmed.isEmpty else {
+            return "http://<电脑局域网或Tailscale 100.x IP>:8788/mcp"
+        }
+        let cleaned = trimmed.hasSuffix("/") ? String(trimmed.dropLast()) : trimmed
         return "\(cleaned)/mcp"
     }
 
@@ -150,6 +163,7 @@ public final class HubSyncService: ObservableObject {
         latestAccuracyPercent: Double? = nil,
         typeMastery: [TypeMasteryRecord]? = nil,
         voiceDiscussions: [VoiceDiscussionEntry]? = nil,
+        liveDocsSummary: [String: String]? = nil,
         now: Date = Date()
     ) -> StudySyncSnapshot {
         let metrics = StudyDashboardMetrics.compute(
@@ -213,6 +227,24 @@ public final class HubSyncService: ObservableObject {
             for: .openPaper(paperHash: resolvedPaperHash, questionId: resolvedQuestion, openChat: true)
         ).absoluteString
 
+        var chapterProgress: [BookChapterProgressItem] = []
+        for p in papers where !p.chapters.isEmpty {
+            for ch in p.chapters.sorted(by: { $0.orderIndex < $1.orderIndex }) {
+                let doneCount = snapshots.filter { snap in
+                    snap.session.paperHash == p.paperHash
+                        && snap.session.chapterId == ch.id
+                        && snap.session.endTs != nil
+                }.count
+                chapterProgress.append(BookChapterProgressItem(
+                    paperHash: p.paperHash,
+                    paperTitle: p.paperTitle,
+                    chapterId: ch.id,
+                    chapterTitle: ch.title,
+                    completedCount: doneCount
+                ))
+            }
+        }
+
         return StudySyncSnapshot(
             schemaVersion: 1,
             updatedAt: Int64((now.timeIntervalSince1970 * 1000.0).rounded()),
@@ -241,7 +273,9 @@ public final class HubSyncService: ObservableObject {
             dueReviewCount: dueReviewCount,
             latestAccuracyPercent: latestAccuracyPercent,
             typeMastery: typeMastery,
-            voiceDiscussions: voiceDiscussions
+            voiceDiscussions: voiceDiscussions,
+            liveDocsSummary: liveDocsSummary,
+            bookChapterProgress: chapterProgress.isEmpty ? nil : chapterProgress
         )
     }
 
@@ -281,6 +315,7 @@ public final class HubSyncService: ObservableObject {
     ) async -> Result<String, Error> {
         let token = bearerToken ?? keyStore.loadGatewayToken() ?? ""
         let resolvedTypeStore = typeMasteryStore ?? TypeMasteryStore.shared
+        let liveSummary = LiveDocsStore.shared.buildSyncSummaryDictionary()
         let snapshot = Self.buildSnapshot(
             papers: library.papers,
             snapshots: library.loadAllSessionSnapshots(),
@@ -292,6 +327,7 @@ public final class HubSyncService: ObservableObject {
             latestAccuracyPercent: latestAccuracyPercent,
             typeMastery: resolvedTypeStore.records,
             voiceDiscussions: Array(resolvedTypeStore.voiceDiscussions.prefix(60)),
+            liveDocsSummary: liveSummary,
             now: now
         )
 
@@ -318,9 +354,9 @@ public final class HubSyncService: ObservableObject {
             recordStatus(syncErr.localizedDescription)
             return .failure(syncErr)
         } catch {
-            let masked = AIReviewService.redactSecrets(in: error.localizedDescription, secrets: [token])
-            let wrapped = HubSyncError.transportError(masked)
-            recordStatus("同步异常：\(masked)")
+            let formatted = AIReviewService.formatGatewayTransportError(error, gatewayURL: config.gatewayURL, secrets: [token])
+            let wrapped = HubSyncError.transportError(formatted)
+            recordStatus("同步异常：\(formatted)")
             return .failure(wrapped)
         }
     }

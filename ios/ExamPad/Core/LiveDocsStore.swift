@@ -50,6 +50,18 @@ public final class LiveDocsStore: ObservableObject {
         reload()
     }
 
+    public struct RollbackSnapshotInfo: Identifiable, Equatable, Sendable {
+        public let id: String
+        public let fileURL: URL
+        public let createdAtMs: Int64
+    }
+
+    public static let maxSnapshotsPerDoc = 3
+
+    public var snapshotsDirectoryURL: URL {
+        directoryURL.appendingPathComponent("snapshots", isDirectory: true)
+    }
+
     public func fileURL(for kind: LiveDocKind) -> URL {
         directoryURL.appendingPathComponent(kind.filename, isDirectory: false)
     }
@@ -62,6 +74,14 @@ public final class LiveDocsStore: ObservableObject {
         }
     }
 
+    public func buildSyncSummaryDictionary() -> [String: String] {
+        [
+            LiveDocKind.personaPrompt.rawValue: String(personaPromptMarkdown.trimmingCharacters(in: .whitespacesAndNewlines).prefix(240)),
+            LiveDocKind.methodMemory.rawValue: String(methodMemoryMarkdown.trimmingCharacters(in: .whitespacesAndNewlines).prefix(240)),
+            LiveDocKind.progressState.rawValue: String(progressStateMarkdown.trimmingCharacters(in: .whitespacesAndNewlines).prefix(240))
+        ]
+    }
+
     public func reload() {
         personaPromptMarkdown = readFileOrDefault(.personaPrompt)
         methodMemoryMarkdown = readFileOrDefault(.methodMemory)
@@ -69,13 +89,80 @@ public final class LiveDocsStore: ObservableObject {
     }
 
     public func saveDoc(_ kind: LiveDocKind, content: String) throws {
-        try FileManager.default.createDirectory(at: directoryURL, withIntermediateDirectories: true)
+        let fm = FileManager.default
+        try fm.createDirectory(at: directoryURL, withIntermediateDirectories: true)
         let normalized = content.trimmingCharacters(in: .whitespacesAndNewlines) + "\n"
-        try Data(normalized.utf8).write(to: fileURL(for: kind), options: .atomic)
+        let targetURL = fileURL(for: kind)
+        if fm.fileExists(atPath: targetURL.path),
+           let existingData = try? Data(contentsOf: targetURL),
+           let existingText = String(data: existingData, encoding: .utf8),
+           existingText != normalized {
+            try createRollbackSnapshot(for: kind, content: existingText)
+        }
+        try Data(normalized.utf8).write(to: targetURL, options: .atomic)
         switch kind {
         case .personaPrompt: personaPromptMarkdown = normalized
         case .methodMemory: methodMemoryMarkdown = normalized
         case .progressState: progressStateMarkdown = normalized
+        }
+    }
+
+    public func listRollbackSnapshots(for kind: LiveDocKind) -> [RollbackSnapshotInfo] {
+        let fm = FileManager.default
+        guard let files = try? fm.contentsOfDirectory(at: snapshotsDirectoryURL, includingPropertiesForKeys: nil) else {
+            return []
+        }
+        let prefix = "\(kind.rawValue)__"
+        return files
+            .filter { $0.pathExtension == "md" && $0.lastPathComponent.hasPrefix(prefix) }
+            .compactMap { url in
+                let stem = url.deletingPathExtension().lastPathComponent
+                let tsStr = String(stem.dropFirst(prefix.count).split(separator: "_").first ?? "0")
+                let ts = Int64(tsStr) ?? 0
+                return RollbackSnapshotInfo(id: url.lastPathComponent, fileURL: url, createdAtMs: ts)
+            }
+            .sorted {
+                if $0.createdAtMs != $1.createdAtMs { return $0.createdAtMs > $1.createdAtMs }
+                return $0.id > $1.id
+            }
+    }
+
+    public func canRollback(for kind: LiveDocKind) -> Bool {
+        !listRollbackSnapshots(for: kind).isEmpty
+    }
+
+    @discardableResult
+    public func rollbackLatestSnapshot(for kind: LiveDocKind) throws -> Bool {
+        let snaps = listRollbackSnapshots(for: kind)
+        guard let latest = snaps.first else { return false }
+        let data = try Data(contentsOf: latest.fileURL)
+        guard let restored = String(data: data, encoding: .utf8) else { return false }
+        let normalized = restored.trimmingCharacters(in: .whitespacesAndNewlines) + "\n"
+        try FileManager.default.createDirectory(at: directoryURL, withIntermediateDirectories: true)
+        try Data(normalized.utf8).write(to: fileURL(for: kind), options: .atomic)
+        try? FileManager.default.removeItem(at: latest.fileURL)
+        switch kind {
+        case .personaPrompt: personaPromptMarkdown = normalized
+        case .methodMemory: methodMemoryMarkdown = normalized
+        case .progressState: progressStateMarkdown = normalized
+        }
+        return true
+    }
+
+    private func createRollbackSnapshot(for kind: LiveDocKind, content: String) throws {
+        let fm = FileManager.default
+        try fm.createDirectory(at: snapshotsDirectoryURL, withIntermediateDirectories: true)
+        let tsMs = Int64((Date().timeIntervalSince1970 * 1000.0).rounded())
+        let shortId = String(UUID().uuidString.prefix(6))
+        let name = "\(kind.rawValue)__\(tsMs)_\(shortId).md"
+        let snapURL = snapshotsDirectoryURL.appendingPathComponent(name, isDirectory: false)
+        try Data(content.utf8).write(to: snapURL, options: .atomic)
+
+        let all = listRollbackSnapshots(for: kind)
+        if all.count > Self.maxSnapshotsPerDoc {
+            for obsolete in all.dropFirst(Self.maxSnapshotsPerDoc) {
+                try? fm.removeItem(at: obsolete.fileURL)
+            }
         }
     }
 
