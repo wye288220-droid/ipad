@@ -88,12 +88,12 @@ public enum AIAPIProvider: String, CaseIterable, Codable, Identifiable, Sendable
         }
     }
 
-    public static let openAICompatibleQuickPresets: [(name: String, baseURL: String)] = [
-        ("Kimi", "https://api.moonshot.cn/v1"),
-        ("OpenAI", "https://api.openai.com/v1"),
-        ("OpenRouter", "https://openrouter.ai/api/v1"),
-        ("硅基流动", "https://api.siliconflow.cn/v1"),
-        ("通义千问", "https://dashscope.aliyuncs.com/compatible-mode/v1")
+    public static let openAICompatibleQuickPresets: [(name: String, baseURL: String, defaultModel: String)] = [
+        ("Kimi", "https://api.moonshot.cn/v1", "moonshot-v1-8k"),
+        ("OpenAI", "https://api.openai.com/v1", "gpt-4o"),
+        ("OpenRouter", "https://openrouter.ai/api/v1", "openai/gpt-4o"),
+        ("硅基流动", "https://api.siliconflow.cn/v1", "deepseek-ai/DeepSeek-V3"),
+        ("通义千问", "https://dashscope.aliyuncs.com/compatible-mode/v1", "qwen-plus")
     ]
 }
 
