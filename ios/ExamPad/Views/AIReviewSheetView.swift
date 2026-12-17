@@ -73,6 +73,10 @@ public struct AIReviewSheetView: View {
         selectedQuestionScope == "ALL" ? .fullSession : .singleQuestion(selectedQuestionScope)
     }
 
+    private var keySavedForCurrentProvider: Bool {
+        keychain.hasKey(for: config.apiProvider)
+    }
+
     public var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
