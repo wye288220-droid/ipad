@@ -33,6 +33,8 @@ public struct PapersHomeView: View {
     @State private var feedbackBanner: String?
 
     @State private var selectedPaperForAnswerKey: PaperRecord?
+    @State private var bindingAnswerToPaperHash: String?
+    @State private var showBindAnswerImporter: Bool = false
     @State private var redoLaunchSession: RedoLaunchSession?
     @State private var mistakeBookPayload: MistakeBookPreviewPayload?
 
@@ -114,6 +116,13 @@ public struct PapersHomeView: View {
             allowsMultipleSelection: false
         ) { result in
             handleBackupImport(result)
+        }
+        .fileImporter(
+            isPresented: $showBindAnswerImporter,
+            allowedContentTypes: [.pdf],
+            allowsMultipleSelection: false
+        ) { result in
+            handleBindAnswerImport(result)
         }
         .fileExporter(
             isPresented: $showFileExporter,
@@ -383,6 +392,7 @@ public struct PapersHomeView: View {
         let latestSnap = relatedSnaps.first
         let totalDurationSec = relatedSnaps.map(StudyDashboardMetrics.estimateSessionDurationSec).reduce(0, +)
         let statusInfo = resolvePaperStatus(latestSnap: latestSnap)
+        let completedCount = library.completionCount(forPaperHash: paper.paperHash)
 
         return VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .top, spacing: 10) {
@@ -393,10 +403,39 @@ public struct PapersHomeView: View {
                         .lineLimit(2)
                         .fixedSize(horizontal: false, vertical: true)
 
-                    Text("\(paper.pageCount) 页 · \(ByteCountFormatter.string(fromByteCount: Int64(paper.byteLength), countStyle: .file)) · 累计 \(formatDurationShort(totalDurationSec))")
-                        .font(.system(size: 11.5))
-                        .monospacedDigit()
-                        .foregroundColor(palette.textSecondary)
+                    HStack(spacing: 6) {
+                        Text("\(paper.pageCount) 页 · \(ByteCountFormatter.string(fromByteCount: Int64(paper.byteLength), countStyle: .file)) · 累计 \(formatDurationShort(totalDurationSec))")
+                            .font(.system(size: 11.5))
+                            .monospacedDigit()
+                            .foregroundColor(palette.textSecondary)
+                    }
+
+                    HStack(spacing: 6) {
+                        if !paper.chapters.isEmpty {
+                            Text("共 \(paper.chapters.count) 章")
+                                .font(.system(size: 10.5, weight: .semibold))
+                                .foregroundColor(palette.activeBg)
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 2)
+                                .background(palette.activeBg.opacity(0.12))
+                                .cornerRadius(4)
+                        }
+
+                        Button {
+                            bindingAnswerToPaperHash = paper.paperHash
+                            showBindAnswerImporter = true
+                        } label: {
+                            Text(paper.answerPdfHash != nil ? "已绑答案 · \(paper.answerPdfTitle ?? "答案.pdf")" : "+ 绑定答案 PDF")
+                                .font(.system(size: 10.5, weight: .medium))
+                                .foregroundColor(paper.answerPdfHash != nil ? Color(hex: "#15803D") : palette.textSecondary)
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 2)
+                                .background(paper.answerPdfHash != nil ? Color(hex: "#16A34A").opacity(0.14) : palette.muted)
+                                .cornerRadius(4)
+                                .lineLimit(1)
+                        }
+                        .buttonStyle(.plain)
+                    }
                 }
 
                 Spacer(minLength: 6)
@@ -410,6 +449,19 @@ public struct PapersHomeView: View {
                         .background(statusInfo.bg)
                         .cornerRadius(6)
                         .overlay(RoundedRectangle(cornerRadius: 6).stroke(statusInfo.border, lineWidth: 1))
+
+                    if completedCount >= 1 {
+                        ZStack {
+                            Circle()
+                                .fill(Color(hex: "#16A34A"))
+                                .frame(width: 24, height: 24)
+                            Text("\(completedCount)")
+                                .font(.system(size: 11.5, weight: .bold))
+                                .monospacedDigit()
+                                .foregroundColor(.white)
+                        }
+                        .accessibilityIdentifier("paper_green_badge_\(paper.paperTitle)")
+                    }
                 }
             }
 
@@ -438,9 +490,9 @@ public struct PapersHomeView: View {
                     onOpenPaper(paper, false)
                 } label: {
                     HStack(spacing: 5) {
-                        Image(systemName: latestSnap == nil ? "play.fill" : (latestSnap?.session.endTs == nil ? "pencil.and.outline" : "doc.text.magnifyingglass"))
+                        Image(systemName: !paper.chapters.isEmpty ? "list.bullet.rectangle" : (latestSnap == nil ? "play.fill" : (latestSnap?.session.endTs == nil ? "pencil.and.outline" : "doc.text.magnifyingglass")))
                             .font(.system(size: 11.5))
-                        Text(latestSnap == nil ? "进入做题" : (latestSnap?.session.endTs == nil ? "继续作答" : "进入复盘"))
+                        Text(!paper.chapters.isEmpty ? "选择章节训练" : (latestSnap == nil ? "进入做题" : (latestSnap?.session.endTs == nil ? "继续作答" : "进入复盘")))
                             .font(.system(size: 12.5, weight: .semibold))
                     }
                     .foregroundColor(palette.activeFg)
@@ -629,5 +681,24 @@ public struct PapersHomeView: View {
         } catch {
             feedbackBanner = "恢复备份失败：\(error.localizedDescription)"
         }
+    }
+
+    private func handleBindAnswerImport(_ result: Result<[URL], Error>) {
+        guard let targetHash = bindingAnswerToPaperHash,
+              case .success(let urls) = result,
+              let url = urls.first else { return }
+        let accessed = url.startAccessingSecurityScopedResource()
+        defer { if accessed { url.stopAccessingSecurityScopedResource() } }
+        guard let data = try? Data(contentsOf: url) else {
+            feedbackBanner = "无法读取答案 PDF 文件"
+            return
+        }
+        do {
+            _ = try library.bindAnswerPDF(toPaperHash: targetHash, answerPdfData: data, answerTitle: url.lastPathComponent)
+            feedbackBanner = "已绑定配套答案 PDF：\(url.lastPathComponent)"
+        } catch {
+            feedbackBanner = "绑定答案失败：\(error.localizedDescription)"
+        }
+        bindingAnswerToPaperHash = nil
     }
 }

@@ -43,6 +43,7 @@ public struct MainTabShellView: View {
     @State private var workspaceOpenChatOnLaunch: Bool = false
     @State private var workspaceShouldShowModeSheet: Bool = false
     @State private var workspacePracticeMetadata: ActivePracticeSessionMetadata = ActivePracticeSessionMetadata()
+    @State private var chapterPickerPaper: PaperRecord? = nil
 
     public init(
         store: SessionStore,
@@ -109,7 +110,11 @@ public struct MainTabShellView: View {
                                 answerKeyStore: answerKeyStore,
                                 spacedReviewStore: spacedReviewStore,
                                 onOpenPaper: { record, forceNew in
-                                    openPaperInWorkspace(record: record, forceNewSession: forceNew)
+                                    if !forceNew && !record.chapters.isEmpty {
+                                        chapterPickerPaper = record
+                                    } else {
+                                        openPaperInWorkspace(record: record, forceNewSession: forceNew, chapter: nil)
+                                    }
                                 },
                                 onLoadBuiltInMockPaper: {
                                     openBuiltInMockPaperInWorkspace()
@@ -139,6 +144,23 @@ public struct MainTabShellView: View {
                     bottomMainTabBar
                 }
                 .background(palette.canvasBg.ignoresSafeArea())
+                .transition(.opacity)
+            }
+
+            if let pickerPaper = chapterPickerPaper {
+                BookChapterPickerSheet(
+                    paper: pickerPaper,
+                    library: library,
+                    palette: palette,
+                    onSelectChapter: { chosenChapter, forceNew in
+                        chapterPickerPaper = nil
+                        openPaperInWorkspace(record: pickerPaper, forceNewSession: forceNew, chapter: chosenChapter)
+                    },
+                    onDismiss: {
+                        chapterPickerPaper = nil
+                    }
+                )
+                .zIndex(45)
                 .transition(.opacity)
             }
         }
@@ -283,14 +305,20 @@ public struct MainTabShellView: View {
         .accessibilityLabel(tab.label)
     }
 
-    private func openPaperInWorkspace(record: PaperRecord, forceNewSession: Bool) {
+    private func openPaperInWorkspace(
+        record: PaperRecord,
+        forceNewSession: Bool,
+        chapter: BookChapter? = nil
+    ) {
         let seamless = SeamlessMergeSettings.isEnabled()
+        let pageRange: ClosedRange<Int>? = chapter.map { $0.startPage...$0.endPage }
         guard let pdfData = library.loadPaperData(paperHash: record.paperHash),
               let loaded = PDFStripRenderer.loadPaper(
                 pdfData: pdfData,
                 title: record.paperTitle,
                 paperHash: record.paperHash,
-                seamless: seamless
+                seamless: seamless,
+                pageRange: pageRange
               ) else {
             return
         }
@@ -302,10 +330,10 @@ public struct MainTabShellView: View {
 
         workspacePracticeMetadata = ActivePracticeSessionMetadata(context: .regularPaper)
 
-        let matchingSessions = library.sessions
-            .filter { $0.paperHash == record.paperHash || $0.paperTitle == record.paperTitle }
-            .sorted { $0.updatedAt > $1.updatedAt }
-        let preferredSummary = matchingSessions.first(where: { $0.endTs == nil }) ?? matchingSessions.first(where: { $0.endTs != nil })
+        let preferredSummary = library.latestSessionSummary(
+            forPaperHash: record.paperHash,
+            chapterId: chapter?.id
+        )
 
         if !forceNewSession,
            let targetSummary = preferredSummary,
@@ -318,7 +346,13 @@ public struct MainTabShellView: View {
             }
         } else {
             try? store.persistence.clearSnapshot()
-            store.startFreshPaperSession(mode: .practice, timeLimitMs: nil, loaded: loaded)
+            store.startFreshPaperSession(
+                mode: .practice,
+                timeLimitMs: nil,
+                loaded: loaded,
+                chapterId: chapter?.id,
+                chapterTitle: chapter?.title
+            )
             workspaceShouldShowModeSheet = true
         }
 
@@ -384,16 +418,9 @@ public struct MainTabShellView: View {
         workspacePracticeMetadata = ActivePracticeSessionMetadata(
             context: .spacedRedo(itemIds: items.map(\.id), title: assembled.title),
             questionTypesByQid: assembled.questionTypesByQid,
-            moduleByQid: assembled.moduleByQid,
-            bankQidsByQid: [:],
-            spacedItemIdsByQid: assembled.spacedItemIdsByQid
+            title: assembled.title
         )
-        store.startFreshPaperSession(
-            mode: .practice,
-            timeLimitMs: nil,
-            loaded: loaded,
-            questionIds: assembled.questionIds
-        )
+        store.startFreshPaperSession(mode: .practice, timeLimitMs: nil, loaded: loaded)
         withAnimation(.easeInOut(duration: 0.22)) {
             isWorkspacePresented = true
         }

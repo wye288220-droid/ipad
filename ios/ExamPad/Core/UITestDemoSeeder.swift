@@ -16,6 +16,7 @@ public enum UITestDemoSeeder {
         now: Date = Date()
     ) {
         let args = ProcessInfo.processInfo.arguments
+        let isV20 = args.contains("-UITestV20SeedDemo") || args.contains("-UITestV20StoryboardPreview")
         let isV19 = args.contains("-UITestV19SeedDemo") || args.contains("-UITestV19DarkLaunchModal")
         let isV18 = args.contains("-UITestV18SeedDemo")
         let isV17 = args.contains("-UITestV17SeedDemo")
@@ -23,15 +24,26 @@ public enum UITestDemoSeeder {
         let isV15 = args.contains("-UITestV15SeedDemo")
         let isV14 = args.contains("-UITestV14SeedDemo")
         let isV13 = args.contains("-UITestV13SeedDemo")
-        guard isV19 || isV18 || isV17 || isV16 || isV15 || isV14 || isV13 else { return }
+        guard isV20 || isV19 || isV18 || isV17 || isV16 || isV15 || isV14 || isV13 else { return }
         guard !hasSeededInProcess else { return }
         hasSeededInProcess = true
 
-        if isV14 || isV15 || isV16 || isV17 || isV18 || isV19 {
+        if isV14 || isV15 || isV16 || isV17 || isV18 || isV19 || isV20 {
             themeSettings?.theme = args.contains("-UITestV19DarkLaunchModal") ? .dark : .light
             PencilOnlySettings.setEnabled(true)
         }
-        if isV19 {
+        if isV20 {
+            PenNibStyle.pen.save()
+            try? KeychainHelper().saveKey("sk-uitest-v20-deepseek-demo", for: .deepseek)
+            let v20Config = AIReviewConfig(
+                preferredMode: .apiDirect,
+                apiProvider: .deepseek,
+                baseURL: AIAPIProvider.deepseek.defaultBaseURL,
+                model: "deepseek-chat",
+                recentCustomModels: [AIAPIProvider.deepseek.rawValue: ["deepseek-chat", "deepseek-reasoner"]]
+            )
+            v20Config.save()
+        } else if isV19 {
             PenNibStyle.pen.save()
             // 初始设为 cliGateway，但钥匙串预先存有 DeepSeek Key，用于在 UI 截屏中实证点击「保存 API 配置」后自动切为 API 直连
             try? KeychainHelper().saveKey("sk-uitest-v19-deepseek-demo", for: .deepseek)
@@ -63,13 +75,22 @@ public enum UITestDemoSeeder {
         ) else { return }
 
         if let res = try? library.importPaper(pdfData: mockPdfData, title: loadedMock.paperTitle, pageCount: loadedMock.slices.count) {
+            if isV20 {
+                let ansData = MockExamPDFGenerator.generateMockPaperData(title: "模拟行测样卷·工程思维答案解析.pdf")
+                try? library.bindAnswerPDF(toPaperHash: res.record.paperHash, answerPdfData: ansData, answerTitle: "模拟行测样卷·工程思维答案解析.pdf")
+            }
             seedSessionsAndWorkspaceStrokes(
                 library: library,
                 primaryHash: res.record.paperHash,
                 primaryTitle: res.record.paperTitle,
                 layoutMap: loadedMock.layoutMap,
+                isV20: isV20,
                 now: now
             )
+        }
+
+        if isV20 {
+            seedV20BookChapters(library: library, layoutMap: loadedMock.layoutMap, now: now)
         }
 
         if library.papers.count < 3 {
@@ -85,10 +106,11 @@ public enum UITestDemoSeeder {
         seedMemoryAndLedger(
             memoryStore: memoryStore,
             loadedMock: loadedMock,
+            isV20: isV20,
             now: now
         )
 
-        if isV16 || isV17 || isV18 || isV19 {
+        if isV16 || isV17 || isV18 || isV19 || isV20 {
             seedV16GradingAndSpacedReview(
                 loadedMock: loadedMock,
                 answerKeyStore: answerKeyStore,
@@ -97,12 +119,36 @@ public enum UITestDemoSeeder {
             )
         }
 
-        if isV17 || isV18 || isV19 {
+        if isV17 || isV18 || isV19 || isV20 {
             seedV17TypeMasteryAndVoice(
                 loadedMock: loadedMock,
                 memoryStore: memoryStore,
                 typeMasteryStore: typeMasteryStore ?? TypeMasteryStore.shared,
                 now: now
+            )
+        }
+
+        if isV20 {
+            LiveDocsStore.shared.refreshProgressState(
+                library: library,
+                typeMasteryStore: typeMasteryStore ?? TypeMasteryStore.shared,
+                recentBreakdowns: [
+                    QuestionTimeBreakdown(
+                        questionId: "q001",
+                        questionLabel: "第 1 题",
+                        moduleTag: "资料分析",
+                        pageIndex: 1,
+                        totalMs: 42_000,
+                        readingLocatingMs: 12_000,
+                        modelingPauseMs: 11_000,
+                        calculationScratchMs: 19_000,
+                        reworkEraseMs: 4_000,
+                        eraseCount: 1,
+                        longPauseCount: 1,
+                        steps: []
+                    )
+                ],
+                latestChapterLabel: "资料分析逻辑母式 1000 题.pdf · 第二章 两期比重与极速估算"
             )
         }
     }
@@ -112,6 +158,7 @@ public enum UITestDemoSeeder {
         primaryHash: String,
         primaryTitle: String,
         layoutMap: [LayoutBlock],
+        isV20: Bool = false,
         now: Date
     ) {
         let calendar = StudyDashboardMetrics.defaultCalendar
@@ -231,7 +278,23 @@ public enum UITestDemoSeeder {
                 StrokeSample(ts: startTs + 4_610, x: 1312, y: 306, f: 0.30)
             ]
             _ = tempStore.addStroke(samples: blueStroke, style: PenSlot.bold.defaultStyle(boldColorHex: "#1d4ed8"))
-            simOffsetMs += 42_000
+            if isV20 {
+                // v2.0: 在第 1 题制造 11 秒长停顿 + 1 次草稿涂改返工，以驱动 ①②③ 场景剧本、停 11s 气泡与涂改对比图
+                simOffsetMs += 11_000
+                _ = tempStore.addStroke(samples: [
+                    StrokeSample(ts: startTs + simOffsetMs, x: 640, y: 580, f: 0.6),
+                    StrokeSample(ts: startTs + simOffsetMs + 80, x: 760, y: 585, f: 0.9)
+                ], style: PenSlot.fine.defaultStyle())
+                _ = tempStore.eraseAtRect([620, 565, 160, 40])
+                simOffsetMs += 5_000
+                _ = tempStore.addStroke(samples: [
+                    StrokeSample(ts: startTs + simOffsetMs, x: 640, y: 610, f: 0.7),
+                    StrokeSample(ts: startTs + simOffsetMs + 80, x: 790, y: 612, f: 1.0)
+                ], style: PenSlot.bold.defaultStyle(boldColorHex: "#1d4ed8"))
+                simOffsetMs += 26_000
+            } else {
+                simOffsetMs += 42_000
+            }
             _ = tempStore.selectAnswer(.A) // 第 1 题错选 A（正解 B）
 
             // 第 2 题：耗时 96s + 2 次擦除后选对 B -> 触发卡壳蒙对标黄
@@ -258,13 +321,70 @@ public enum UITestDemoSeeder {
         }
     }
 
+    private static func seedV20BookChapters(
+        library: PaperLibrary,
+        layoutMap: [LayoutBlock],
+        now: Date
+    ) {
+        let bookTitle = "资料分析逻辑母式 1000 题.pdf"
+        let bookData = MockExamPDFGenerator.generateMockPaperData(title: bookTitle)
+        guard let bookRes = try? library.importPaper(pdfData: bookData, title: bookTitle, pageCount: 3) else { return }
+        let bookHash = bookRes.record.paperHash
+        let chapters: [BookChapter] = [
+            BookChapter(id: "ch_01", title: "第一章 基期与现期母式映射", startPage: 1, endPage: 1, orderIndex: 0),
+            BookChapter(id: "ch_02", title: "第二章 两期比重与增长率极速估算", startPage: 2, endPage: 2, orderIndex: 1),
+            BookChapter(id: "ch_03", title: "第三章 综合表格工程误差预算", startPage: 3, endPage: 3, orderIndex: 2)
+        ]
+        try? library.updateChapters(forPaperHash: bookHash, chapters: chapters)
+        let ansData = MockExamPDFGenerator.generateMockPaperData(title: "配套工程思维答案解析.pdf")
+        try? library.bindAnswerPDF(toPaperHash: bookHash, answerPdfData: ansData, answerTitle: "配套工程思维答案解析.pdf")
+
+        let nowMs = Int64((now.timeIntervalSince1970 * 1000.0).rounded())
+        let specs: [(sid: String, cid: String, ctitle: String, hoursAgo: Int64)] = [
+            ("s_v20_ch1_1", "ch_01", "第一章 基期与现期母式映射", 72),
+            ("s_v20_ch1_2", "ch_01", "第一章 基期与现期母式映射", 48),
+            ("s_v20_ch1_3", "ch_01", "第一章 基期与现期母式映射", 24),
+            ("s_v20_ch2_1", "ch_02", "第二章 两期比重与极速估算", 2)
+        ]
+        for item in specs {
+            if library.loadSessionSnapshot(sessionId: item.sid) != nil { continue }
+            let start = nowMs - item.hoursAgo * 3_600_000
+            let end = start + 1_200_000
+            let meta = SessionMeta(
+                sessionId: item.sid,
+                mode: .practice,
+                answerInputMode: "handwriting_ai",
+                startTs: start,
+                endTs: end,
+                timeLimitMs: nil,
+                paperHash: bookHash,
+                paperTitle: bookTitle,
+                layoutMap: layoutMap,
+                strokeStyles: [:],
+                chapterId: item.cid,
+                chapterTitle: item.ctitle
+            )
+            let ev1 = ExamEvent(eventId: "e_\(item.sid)_1", ts: start, activeQuestionId: "q001", payload: .sessionStart(mode: .practice, timeLimitMs: nil))
+            let ev2 = ExamEvent(eventId: "e_\(item.sid)_2", ts: end, activeQuestionId: "q001", payload: .sessionEnd(reason: .manual))
+            let snap = SessionSnapshot(
+                session: meta,
+                questionIds: ["q001", "q002", "q003"],
+                events: [ev1, ev2],
+                flushedAtTs: end,
+                updatedAt: end
+            )
+            try? library.saveSessionSnapshot(snap)
+        }
+    }
+
     private static func seedMemoryAndLedger(
         memoryStore: LearningMemoryStore,
         loadedMock: LoadedPDFPaper,
+        isV20: Bool = false,
         now: Date
     ) {
         if memoryStore.ledger.isEmpty {
-            try? memoryStore.saveUserCustomNotes("1. 资料分析比重差先看方向再算数值，首位接近才精算。\n2. 数量关系优先设最小公倍数，少列高次方程。\n3. 判断推理注意因果倒置与偷换概念。")
+            try? memoryStore.saveUserCustomNotes("1. 资料分析比重差先看方向再算数值，首位接近再精算。\n2. 数量关系优先设最小公倍数，少列高次方程。\n3. 判断推理注意因果倒置与偷换概念。")
 
             let cal = StudyDashboardMetrics.defaultCalendar
             let todayStart = cal.startOfDay(for: now)
@@ -378,7 +498,20 @@ public enum UITestDemoSeeder {
             _ = try? memoryStore.appendTurn(
                 threadId: t.id,
                 role: .assistant,
-                content: """
+                content: isV20 ? """
+                1. **【物理/工程本质与不变量】**：比重升降只取决于部分增长率与总体增长率的相对差值，基期方向决定符号。
+
+                2. **【母式 → 本题变式映射（独立算式卡）】**：
+                ```formula
+                母式：比重变化量 = (A/B) × (a - b) / (1 + a) ≈ (a - b) 方向缩放
+                变式：2024年比重 - 2025年比重（注意：问 2024 比 2025）
+                代入：15.7% - 16.4% = -0.7%（下降 0.7 个百分点）
+                ```
+
+                3. **【工程误差预算估算】**：选项间距 ≥ 0.7 个百分点，直接两位精减即唯一锁定 B。
+
+                4. **【做题场景与三段耗时复盘】**：对照底板 `① 读题标数 → ② 建模停顿 11s → ③ 草稿返工`，卡顿集中在逆向基准确认，建议下轮强制圈画「比」字前主体。
+                """ : """
                 结合左侧第 1 题 PDF 材料与你的蓝→红手写草稿：你在草稿区先写出 `16.4% - 15.7%` 方向找对，但在选项框前犹豫停顿。
 
                 ```formula

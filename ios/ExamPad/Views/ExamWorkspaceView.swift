@@ -55,6 +55,11 @@ public struct ExamWorkspaceView: View {
     @State var showAIReviewSheet: Bool = false
     @State var showGradingSheet: Bool = false
     @State var showModeLaunchSheet: Bool = false
+    @State var showStoryboardPreviewSheet: Bool = false
+    @State var showBoundAnswerSheet: Bool = false
+    @State var boundAnswerTitle: String = ""
+    @State var boundAnswerQNum: Int = 1
+    @State var boundAnswerExcerpt: BookChapterParser.AnswerExcerptResult? = nil
     @State var showPdfImporter: Bool = false
     @State var showBackupImporter: Bool = false
 
@@ -125,7 +130,7 @@ public struct ExamWorkspaceView: View {
     }
 
     var isAnySheetPresented: Bool {
-        showGradingSheet || showAIReviewSheet || showLibrarySheet || showAnswerCardSheet || showModeLaunchSheet
+        showGradingSheet || showAIReviewSheet || showLibrarySheet || showAnswerCardSheet || showModeLaunchSheet || showStoryboardPreviewSheet || showBoundAnswerSheet
     }
 
     public var body: some View {
@@ -229,6 +234,13 @@ public struct ExamWorkspaceView: View {
         .onChange(of: pencilOnly) { _, newValue in
             PencilOnlySettings.setEnabled(newValue)
         }
+        .onChange(of: store.events.count) { _, _ in
+            if store.events.last?.type == .strokeAdd, showStatusPill, statusText.contains("已就绪") {
+                withAnimation(.easeOut(duration: 0.15)) {
+                    showStatusPill = false
+                }
+            }
+        }
         .onDisappear {
             clockTickTimer?.invalidate()
             inlineVoiceRecognizer.stopListening()
@@ -308,6 +320,35 @@ public struct ExamWorkspaceView: View {
                 memoryStore: memoryStore,
                 themeSettings: themeSettings
             )
+        }
+        .sheet(isPresented: $showStoryboardPreviewSheet) {
+            let preview = buildStoryboardPreviewData()
+            AnnotatedStoryboardPreviewSheet(
+                paperTitle: store.paperTitle ?? "模拟试卷",
+                annotatedPages: preview.pages,
+                storyboard: preview.storyboard,
+                palette: palette,
+                onExportZip: {
+                    showStoryboardPreviewSheet = false
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
+                        exportCurrentZip()
+                    }
+                },
+                onDismiss: {
+                    showStoryboardPreviewSheet = false
+                }
+            )
+        }
+        .sheet(isPresented: $showBoundAnswerSheet) {
+            if let excerpt = boundAnswerExcerpt {
+                AnswerPDFViewerSheet(
+                    bookTitle: store.paperTitle ?? "当前书本",
+                    answerTitle: boundAnswerTitle,
+                    questionNumber: boundAnswerQNum,
+                    excerpt: excerpt,
+                    palette: palette
+                )
+            }
         }
         .sheet(isPresented: $showGradingSheet) {
             GradingSheetView(
@@ -570,6 +611,13 @@ public struct ExamWorkspaceView: View {
                 withAnimation(.spring(response: 0.32, dampingFraction: 0.86)) {
                     activeChatThreadId = nil
                 }
+            },
+            hasBoundAnswerPDF: currentPaperHasBoundAnswerPDF,
+            onViewAnswerPDF: {
+                openBoundAnswerViewer()
+            },
+            onSaveMethodToLiveDoc: { replyText in
+                depositMotherFormula(replyContent: replyText, thread: activeThread)
             }
         )
     }

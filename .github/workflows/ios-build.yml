@@ -101,10 +101,10 @@ jobs:
           import os, shutil, subprocess, glob
 
           names = [
-              "01_v19_dark_mode_launch_modal.jpg",
-              "02_v19_clean_exam_canvas_no_voice.jpg",
-              "03_v19_post_submit_split_pdf_ai_formula.jpg",
-              "04_v19_api_direct_auto_enabled.jpg",
+              "01_v20_book_chapter_picker_green_badges.jpg",
+              "02_v20_post_submit_split_logic_builder_formula.jpg",
+              "03_v20_live_docs_and_kimi_preset.jpg",
+              "04_v20_annotated_storyboard_preview.jpg",
           ]
           out_dir = os.path.abspath("../build/previews")
           os.makedirs(out_dir, exist_ok=True)

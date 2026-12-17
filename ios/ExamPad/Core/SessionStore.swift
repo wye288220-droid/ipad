@@ -67,6 +67,8 @@ public final class SessionStore: ObservableObject {
     @Published public var timeLimitMs: Int64?
     @Published public private(set) var paperHash: String?
     @Published public private(set) var paperTitle: String?
+    @Published public private(set) var chapterId: String?
+    @Published public private(set) var chapterTitle: String?
     @Published public private(set) var layoutMap: [LayoutBlock]
     @Published public private(set) var questionIds: [String]
     @Published public private(set) var strokeStyles: [String: StrokeStyleMeta]
@@ -534,6 +536,8 @@ public final class SessionStore: ObservableObject {
         self.timeLimitMs = meta.timeLimitMs
         self.paperHash = meta.paperHash
         self.paperTitle = meta.paperTitle
+        self.chapterId = meta.chapterId
+        self.chapterTitle = meta.chapterTitle
         if let loadedPDF, !loadedPDF.layoutMap.isEmpty,
            meta.layoutMap.allSatisfy({ $0.questionIds.isEmpty }) {
             self.layoutMap = loadedPDF.layoutMap
@@ -601,12 +605,14 @@ public final class SessionStore: ObservableObject {
         self.lastFlushAtTs = snap.flushedAtTs
     }
 
-    /// 切换新试卷并开启全新空白场次
+    /// 切换新试卷并开启全新空白场次（支持可选章节绑定）
     public func startFreshPaperSession(
         mode: ExamMode,
         timeLimitMs: Int64?,
         loaded: LoadedPDFPaper,
-        questionIds: [String]? = nil
+        questionIds: [String]? = nil,
+        chapterId: String? = nil,
+        chapterTitle: String? = nil
     ) {
         let resolvedLimit: Int64? = (mode == .practice) ? nil : max(1000, timeLimitMs ?? 120 * 60 * 1000)
         let qids: [String]
@@ -631,7 +637,9 @@ public final class SessionStore: ObservableObject {
             paperTitle: loaded.paperTitle,
             layoutMap: loaded.layoutMap,
             strokeStyles: [:],
-            syncState: "local_only"
+            syncState: "local_only",
+            chapterId: chapterId,
+            chapterTitle: chapterTitle
         )
         let snap = SessionSnapshot(
             session: blankMeta,
@@ -723,7 +731,9 @@ public final class SessionStore: ObservableObject {
             strokeStyles: strokeStyles,
             syncState: "local_only",
             accumulatedActiveMs: startTs != nil ? elapsedMs() : nil,
-            isPaused: startTs != nil ? isPaused : nil
+            isPaused: startTs != nil ? isPaused : nil,
+            chapterId: chapterId,
+            chapterTitle: chapterTitle
         )
     }
 
@@ -748,7 +758,10 @@ public final class SessionStore: ObservableObject {
         return out
     }
 
-    public func exportZipData() throws -> Data {
+    public func exportZipData(
+        liveDocsContext: String? = nil,
+        answerExcerptProvider: ((Int) -> String?)? = nil
+    ) throws -> Data {
         let sessionData = try exportSessionJsonData()
         let eventsData = try exportEventsJsonlData()
         let anchors = loadedPDF?.questionAnchors ?? []
@@ -762,6 +775,13 @@ public final class SessionStore: ObservableObject {
             questionIds: questionIds,
             questionAnchors: anchors
         )
+        let storyboard = SceneStoryboardEngine.analyze(
+            events: events,
+            layoutMap: layoutMap,
+            strokeStyles: strokeStyles,
+            questionAnchors: anchors,
+            questionIds: questionIds
+        )
 
         var entries: [ZipEntry] = [
             ZipEntry(name: "session.json", data: sessionData),
@@ -770,10 +790,49 @@ public final class SessionStore: ObservableObject {
 
         let hasPDF = loadedPDF != nil
         let annotatedPages: [RenderedOverlayPage] = hasPDF
-            ? StrokeOverlayRenderer.renderAllAnnotatedPages(paper: loadedPDF, summary: summary, questionAnchors: anchors)
+            ? StrokeOverlayRenderer.renderAllAnnotatedPages(
+                paper: loadedPDF,
+                summary: summary,
+                questionAnchors: anchors,
+                sceneSteps: storyboard.allSteps
+            )
             : []
 
-        let readme = buildReadmeForAI(summary: summary, anchors: anchors, annotatedPages: annotatedPages, hasPDF: hasPDF)
+        var reworkFiles: [String] = []
+        if hasPDF {
+            let reworkQIds = Set(
+                storyboard.breakdowns
+                    .filter { $0.eraseCount > 0 || $0.reworkEraseMs > 0 }
+                    .map(\.questionId)
+            )
+            for anchor in anchors {
+                let qHotspots = summary.eraseHotspots.filter { $0.questionId == anchor.questionId }
+                let qErased = summary.strokesInScope.filter { $0.questionId == anchor.questionId && $0.isErased && !$0.isUndone }.count
+                if qErased >= 2 || !qHotspots.isEmpty || (qErased >= 1 && reworkQIds.contains(anchor.questionId)) {
+                    if let baData = StrokeOverlayRenderer.renderBeforeAfterReworkStrip(
+                        paper: loadedPDF,
+                        summary: summary,
+                        anchor: anchor
+                    ) {
+                        let baName = String(format: "pages/q%02d_before_after.jpg", anchor.questionNumber)
+                        entries.append(ZipEntry(name: baName, data: baData))
+                        reworkFiles.append(baName)
+                    }
+                }
+            }
+        }
+
+        let resolvedLiveDocs = liveDocsContext ?? LiveDocsStore.shared.buildInjectedContext(memoryContext: "")
+        let readme = buildReadmeForAI(
+            summary: summary,
+            storyboard: storyboard,
+            anchors: anchors,
+            annotatedPages: annotatedPages,
+            reworkFiles: reworkFiles,
+            liveDocsContext: resolvedLiveDocs,
+            answerExcerptProvider: answerExcerptProvider,
+            hasPDF: hasPDF
+        )
         entries.append(ZipEntry(name: "README_FOR_AI.md", data: Data(readme.utf8)))
 
         if hasPDF {
@@ -791,8 +850,12 @@ public final class SessionStore: ObservableObject {
 
     private func buildReadmeForAI(
         summary: ExamAnalyticsSummary,
+        storyboard: StoryboardAnalysisResult,
         anchors: [PDFQuestionAnchor],
         annotatedPages: [RenderedOverlayPage],
+        reworkFiles: [String],
+        liveDocsContext: String,
+        answerExcerptProvider: ((Int) -> String?)?,
         hasPDF: Bool
     ) -> String {
         let activeMs = elapsedMs() > 0 ? elapsedMs() : summary.totalDurationMs
@@ -808,27 +871,40 @@ public final class SessionStore: ObservableObject {
         }
 
         var lines: [String] = []
-        lines.append("# ExamPad AI 复盘导读（含 PDF 原卷底板与真实做题反应）")
+        lines.append("# ExamPad v2.0 AI 复盘导读（PDF 底板 + ①②③ 场景剧本 + 三段耗时 + 活文档协议）")
         lines.append("")
+        if !liveDocsContext.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            lines.append(liveDocsContext)
+            lines.append("")
+            lines.append("---")
+            lines.append("")
+        }
         lines.append("## 给 AI 导师的重要读取说明")
         if hasPDF {
             lines.append("- 本压缩包已包含可视化底板文件：`annotated_review.pdf`（多页合一复盘 PDF）与 `pages/page_01_annotated.jpg` 等逐页高清标注图（共 \(annotatedPages.count) 页）。")
-            lines.append("- 标注图以浅白原 PDF 试卷为底板，叠加了考生的手写笔迹（蓝=早期 → 紫=中期 → 红=晚期/修改）、浅灰虚线（被擦除的草稿笔迹）、红色虚线框（反复涂改热区）与橙红气泡（`停 Xs` 长停顿秒数）。")
-            lines.append("- **请务必结合 `annotated_review.pdf` / `pages/*.jpg` 中的原题图与手写演算草稿，对照下方逐页逐题文本与真实反应数据进行复盘；切勿只统计纯笔画数！**")
+            lines.append("- 底板标注图在原 PDF 上叠加了**①②③ 场景步骤圆形角标**（与下方时间轴场景剧本 100% 对齐）、时间着色手写笔迹（蓝=早 → 紫=中 → 红=晚）、浅灰虚线擦除草稿、红色虚线框（涂改热区）与橙红气泡（`停 Xs` 停顿秒数）。")
+            if !reworkFiles.isEmpty {
+                lines.append("- 反复涂改题已额外生成「涂改前 vs 最终」对比图：\(reworkFiles.map { "`\($0)`" }.joined(separator: "、"))。")
+            }
         } else {
-            lines.append("- 本次导出未关联原始 PDF 底板数据，请结合下方行为统计与 `session.json` / `events.jsonl` 进行复盘。")
+            lines.append("- 本次导出未关联原始 PDF 底板数据，请结合下方三段耗时、场景剧本与 `session.json` / `events.jsonl` 进行复盘。")
         }
         lines.append("")
-        lines.append("## 整场作答概况")
-        lines.append("- 试卷名称：\(summary.paperTitle)")
+        lines.append("## 整场作答概况与三段能力雷达")
+        let chSuffix = chapterTitle.map { " · 章节：\($0)" } ?? ""
+        lines.append("- 试卷/书名：\(summary.paperTitle)\(chSuffix)")
         lines.append("- 场次 ID：`\(sessionId)` · 做题模式：\(mode.label)")
         lines.append("- 实际活跃做题时长：\(activeDurText)（\(activeMs) ms）· 当前是否暂停：\(isPaused ? "是" : "否")")
         lines.append("- 全局行为统计：有效笔迹 \(summary.activeStrokeCount) 笔 · 软删除擦除 \(summary.erasedStrokeCount) 笔 · 撤销 \(summary.undoCount) 次 · 长停顿 \(summary.longPauses.count) 次 · 擦除热区 \(summary.eraseHotspots.count) 处")
+        lines.append(storyboard.radarMarkdown)
         lines.append("")
-        lines.append("## 逐页与逐题反应明细")
+        lines.append("## 时间轴做题场景剧本（①→②→③ 还原真实做题现场）")
+        lines.append(storyboard.storyboardMarkdown)
+        lines.append("")
+        lines.append("## 逐页与逐题原题文本及答案核对")
 
         if anchors.isEmpty {
-            lines.append("- 暂未识别到具体题号锚点；请直接对照 `annotated_review.pdf` 中的 PDF 底板、笔迹时间色与停顿标注查看作答轨迹。")
+            lines.append("- 暂未识别到具体题号锚点；请直接对照 `annotated_review.pdf` 与上方时间轴场景剧本查看作答轨迹。")
         } else {
             let anchorsByPage = Dictionary(grouping: anchors, by: \.pageIndex)
             for pageIdx in anchorsByPage.keys.sorted() {
@@ -865,13 +941,16 @@ public final class SessionStore: ObservableObject {
                     lines.append("")
                     lines.append("#### 第 \(anchor.questionNumber) 题（`\(anchor.questionId)`）")
                     lines.append("- 题干摘录：\(anchor.excerptText.replacingOccurrences(of: "\n", with: " "))")
-                    lines.append("- 作答反应：耗时 \(durSec)s（\(spanText)）· 有效笔迹 \(qActive.count) 笔（其中右侧/边缘草稿区演算 \(qScratch) 笔）· 涂改擦除 \(qErased.count) 笔（反复涂改热区 \(qHotspots.count) 处）")
+                    lines.append("- 作答反应：耗时 \(durSec)s（\(spanText)）· 有效笔迹 \(qActive.count) 笔（草稿区 \(qScratch) 笔）· 涂改擦除 \(qErased.count) 笔（热区 \(qHotspots.count) 处）")
                     if !qPauses.isEmpty {
                         let pauseList = qPauses.map { p in
                             let ps = Int((Double(p.durationMs) / 1000.0).rounded())
                             return "\(relTime(p.startTs))–\(relTime(p.endTs)) 停顿 \(ps)s"
                         }.joined(separator: "；")
                         lines.append("- 长停顿卡点：\(pauseList)")
+                    }
+                    if let ans = answerExcerptProvider?(anchor.questionNumber), !ans.isEmpty {
+                        lines.append("- 配套答案解析参考：\(ans.replacingOccurrences(of: "\n", with: " "))")
                     }
                 }
             }

@@ -126,6 +126,20 @@ extension ExamWorkspaceView {
                             store.flush(force: true)
                             saveCurrentSessionToLibrary()
                             try? store.persistence.clearSnapshot()
+                            let sb = SceneStoryboardEngine.analyze(
+                                events: store.events,
+                                layoutMap: store.layoutMap,
+                                strokeStyles: store.strokeStyles,
+                                questionAnchors: store.loadedPDF?.questionAnchors ?? [],
+                                questionIds: store.questionIds
+                            )
+                            let chLabel = store.chapterTitle.map { "\(store.paperTitle ?? "当前书本") · \($0)" }
+                            LiveDocsStore.shared.refreshProgressState(
+                                library: library,
+                                typeMasteryStore: typeMasteryStore,
+                                recentBreakdowns: sb.breakdowns,
+                                latestChapterLabel: chLabel
+                            )
                             showTimerPopover = false
                             tickClock()
                             flashStatus("已交卷，右下角可开启「左 PDF 右 AI」语音复盘或导出复盘包", durationSeconds: 3.5)
@@ -394,6 +408,13 @@ extension ExamWorkspaceView {
                         .tint(palette.activeBg)
                         .padding(.vertical, 2)
 
+                    menuActionRow("底板与场景剧本预览", systemImage: "doc.text.image") {
+                        showMorePopover = false
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
+                            showStoryboardPreviewSheet = true
+                        }
+                    }
+
                     menuActionRow("AI 复盘工作台与设置", systemImage: "sparkles") {
                         showMorePopover = false
                         DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {
@@ -589,6 +610,11 @@ extension ExamWorkspaceView {
                 flashStatus("已恢复历史作答记录（只读复盘态 · 右下角或菜单可开启左 PDF 右 AI 复盘）", durationSeconds: 3.2)
             } else if store.isPaused && !store.ended && !initialShowModeLaunchSheet {
                 flashStatus("已恢复上次进度（计时已暂停 · 落笔或点计时器继续）", durationSeconds: 3.0)
+            }
+            if ProcessInfo.processInfo.arguments.contains("-UITestV20StoryboardPreview") {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) {
+                    showStoryboardPreviewSheet = true
+                }
             }
             return
         }
@@ -821,7 +847,12 @@ extension ExamWorkspaceView {
 
     func exportCurrentZip() {
         do {
-            let zipData = try store.exportZipData()
+            let memCtx = memoryStore.learnerMemoryMarkdown
+            let liveCtx = LiveDocsStore.shared.buildInjectedContext(memoryContext: memCtx)
+            let zipData = try store.exportZipData(
+                liveDocsContext: liveCtx,
+                answerExcerptProvider: { qNum in boundAnswerExcerptText(for: qNum) }
+            )
             exportDocument = BinaryExportDocument(data: zipData)
             exportFilename = "\(store.sessionId).zip"
             exportContentType = .zip

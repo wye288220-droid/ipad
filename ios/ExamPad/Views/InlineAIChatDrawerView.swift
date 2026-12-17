@@ -1,7 +1,6 @@
 import SwiftUI
-import UIKit
 
-/// 丝滑「左 PDF · 右 AI」分屏语音与列式讲解抽屉（横屏右置 / 竖屏底置，100% 适配护眼三主题）
+/// 原位 AI 单题讨论抽屉（竖屏上卷下AI / 横屏左卷右AI；语音优先直接点麦问「第几题怎么讲」；含强制独立算式卡片渲染与「沉淀母式」一键入库）
 public struct InlineAIChatDrawerView: View {
     public let thread: QuestionChatThread
     public let paperThreads: [QuestionChatThread]
@@ -22,6 +21,9 @@ public struct InlineAIChatDrawerView: View {
     public let onPasteReply: (String) -> Void
     public let onOpenSettings: () -> Void
     public let onClose: () -> Void
+    public let hasBoundAnswerPDF: Bool
+    public let onViewAnswerPDF: (() -> Void)?
+    public let onSaveMethodToLiveDoc: ((String) -> Void)?
 
     @StateObject private var speechRecognizer = VoiceSpeechRecognizer()
     @State private var inputText: String = ""
@@ -54,7 +56,10 @@ public struct InlineAIChatDrawerView: View {
         onSharePromptPack: @escaping () -> Void,
         onPasteReply: @escaping (String) -> Void,
         onOpenSettings: @escaping () -> Void,
-        onClose: @escaping () -> Void
+        onClose: @escaping () -> Void,
+        hasBoundAnswerPDF: Bool = false,
+        onViewAnswerPDF: (() -> Void)? = nil,
+        onSaveMethodToLiveDoc: ((String) -> Void)? = nil
     ) {
         self.thread = thread
         self.paperThreads = paperThreads
@@ -75,6 +80,9 @@ public struct InlineAIChatDrawerView: View {
         self.onPasteReply = onPasteReply
         self.onOpenSettings = onOpenSettings
         self.onClose = onClose
+        self.hasBoundAnswerPDF = hasBoundAnswerPDF
+        self.onViewAnswerPDF = onViewAnswerPDF
+        self.onSaveMethodToLiveDoc = onSaveMethodToLiveDoc
     }
 
     public var body: some View {
@@ -113,6 +121,7 @@ public struct InlineAIChatDrawerView: View {
                     .padding(.bottom, 6)
             }
 
+            Divider().background(palette.border)
             quickPromptBar
             Divider().background(palette.border)
             composerBar
@@ -202,6 +211,7 @@ public struct InlineAIChatDrawerView: View {
             .background(palette.activeBg)
             .cornerRadius(4)
             .lineLimit(1)
+            .accessibilityIdentifier("ai_drawer_channel_badge")
     }
 
     private var memoryBadge: some View {
@@ -223,6 +233,26 @@ public struct InlineAIChatDrawerView: View {
                 Text("题号定位:")
                     .font(.system(size: 10.5, weight: .semibold))
                     .foregroundColor(palette.textSecondary)
+                if hasBoundAnswerPDF {
+                    Button {
+                        onViewAnswerPDF?()
+                    } label: {
+                        HStack(spacing: 3) {
+                            Image(systemName: "doc.text.magnifyingglass")
+                                .font(.system(size: 10))
+                            Text("查看答案页")
+                        }
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundColor(Color(hex: "#15803D"))
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 4)
+                        .background(Color(hex: "#16A34A").opacity(0.14))
+                        .cornerRadius(12)
+                        .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color(hex: "#16A34A").opacity(0.45), lineWidth: 0.8))
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("view_bound_answer_btn")
+                }
                 ForEach(questionAnchors) { anchor in
                     let isSelected = (selectedQuestionNumber == anchor.questionNumber)
                     Button {
@@ -380,6 +410,30 @@ public struct InlineAIChatDrawerView: View {
             richMessageContentView(turn.content)
                 .textSelection(.enabled)
                 .fixedSize(horizontal: false, vertical: true)
+
+            if turn.role == .assistant, let onSaveMethodToLiveDoc {
+                HStack {
+                    Spacer()
+                    Button {
+                        onSaveMethodToLiveDoc(turn.content)
+                    } label: {
+                        HStack(spacing: 3) {
+                            Image(systemName: "pin.fill")
+                                .font(.system(size: 9.5))
+                            Text("沉淀母式")
+                        }
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .foregroundColor(palette.activeBg)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3.5)
+                        .background(palette.activeBg.opacity(0.12))
+                        .cornerRadius(10)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("deposit_mother_formula_btn")
+                }
+                .padding(.top, 2)
+            }
         }
         .padding(10)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -424,7 +478,7 @@ public struct InlineAIChatDrawerView: View {
                     HStack(spacing: 4) {
                         Image(systemName: "bookmark.fill")
                             .font(.system(size: 10))
-                        Text("存入学习记忆")
+                        Text("存记忆")
                     }
                     .font(.system(size: 11.5, weight: .semibold))
                     .foregroundColor(palette.activeFg)
@@ -435,7 +489,8 @@ public struct InlineAIChatDrawerView: View {
                 }
                 .buttonStyle(.plain)
             }
-            .padding(.horizontal, 12)
+            .padding(.leading, 12)
+            .padding(.trailing, 28)
             .padding(.vertical, 7)
         }
         .background(palette.surface)

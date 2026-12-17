@@ -18,6 +18,7 @@ public struct AIConfigEditorView: View {
     @State private var modelFilterText: String = ""
     @State private var modelFetchMessage: String?
     @State private var feedback: String?
+    @State private var showGatewayGuideSheet: Bool = false
 
     private let keychain = KeychainHelper()
     private let service = AIReviewService()
@@ -66,6 +67,9 @@ public struct AIConfigEditorView: View {
         }
         .onChange(of: config.apiProvider) { _, _ in
             seedFetchedModelsForUITestIfNeeded()
+        }
+        .sheet(isPresented: $showGatewayGuideSheet) {
+            CLIGatewayAndAppGuideSheet(palette: palette)
         }
     }
 
@@ -155,11 +159,23 @@ public struct AIConfigEditorView: View {
 
     private var cliGatewaySettingsCard: some View {
         VStack(alignment: .leading, spacing: 7) {
-            HStack {
+            HStack(spacing: 6) {
                 Text("CLI 订阅网关直连")
                     .font(.system(size: 13, weight: .semibold))
                     .foregroundColor(palette.textPrimary)
                 Spacer()
+                Button("连接指引") {
+                    showGatewayGuideSheet = true
+                }
+                .font(.system(size: 10.5, weight: .semibold))
+                .foregroundColor(palette.activeBg)
+                .padding(.horizontal, 7)
+                .padding(.vertical, 3)
+                .background(palette.activeBg.opacity(0.12))
+                .cornerRadius(4)
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("cli_gateway_guide_btn")
+
                 Text(gatewayTokenSaved ? "钥匙串已存口令" : "无口令/可选")
                     .font(.system(size: 10.5, weight: .medium))
                     .foregroundColor(palette.textSecondary)
