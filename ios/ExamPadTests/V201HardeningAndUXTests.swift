@@ -263,7 +263,7 @@ final class V201HardeningAndUXTests: XCTestCase {
         let mem = LearningMemoryStore(directoryURL: makeTempDir("a4_mem"))
 
         let clkPractice = makeClock()
-        let practiceStore = SessionStore(mode: .practice, timeLimitMs: nil, nowWallMs: clkPractice.wall, nowMonoMs: clkPractice.mono)
+        let practiceStore = SessionStore(mode: .practice, timeLimitMs: nil, nowWallMsFn: clkPractice.wall, nowMonoMsFn: clkPractice.mono)
         _ = practiceStore.addStroke(samples: [StrokeSample(ts: clkPractice.wall(), x: 500, y: 200, f: 0.5)], style: PenSlot.fine.defaultStyle())
         XCTAssertFalse(practiceStore.isPaused)
         ExamPadAppLifecycle.handleScenePhaseTransition(.background, store: practiceStore, library: lib, memoryStore: mem, dueReviewCount: 0)
@@ -272,7 +272,7 @@ final class V201HardeningAndUXTests: XCTestCase {
 
         for examMode in [ExamMode.strictExam, ExamMode.softExam] {
             let clk = makeClock()
-            let s = SessionStore(mode: examMode, timeLimitMs: 3600_000, nowWallMs: clk.wall, nowMonoMs: clk.mono)
+            let s = SessionStore(mode: examMode, timeLimitMs: 3600_000, nowWallMsFn: clk.wall, nowMonoMsFn: clk.mono)
             _ = s.addStroke(samples: [StrokeSample(ts: clk.wall(), x: 500, y: 200, f: 0.5)], style: PenSlot.fine.defaultStyle())
             ExamPadAppLifecycle.handleScenePhaseTransition(.background, store: s, library: lib, memoryStore: mem, dueReviewCount: 0)
             XCTAssertFalse(s.isPaused, "\(examMode.label) 退后台不得暂停走表")
@@ -308,9 +308,10 @@ final class V201HardeningAndUXTests: XCTestCase {
         // B3 & B4: 复盘分享包 + 端侧导前冒烟自检 + README_FOR_AI SHA-256 清单
         let paperPDF = makeMultiPagePDF(pageTexts: ["1. 某省 2025 年GDP 为 100 亿元。\n2. 比重差求解。"])
         let loaded = try XCTUnwrap(PDFStripRenderer.loadPaper(pdfData: paperPDF, title: "测试卷.pdf"))
-        let store = SessionStore(paperHash: loaded.paperHash, paperTitle: loaded.paperTitle, layoutMap: loaded.layoutMap, loadedPDF: loaded)
+        let store = SessionStore(paperHash: loaded.paperHash, paperTitle: loaded.paperTitle, layoutMap: loaded.layoutMap)
+        store.setPaper(paperHash: loaded.paperHash, paperTitle: loaded.paperTitle, layoutMap: loaded.layoutMap, loadedPDF: loaded)
         _ = store.addStroke(samples: [StrokeSample(ts: 1_776_000_001_000, x: 520, y: 220, f: 0.5)], style: PenSlot.fine.defaultStyle())
-        _ = store.endSession(reason: .userSubmit)
+        _ = store.end(reason: .manual)
 
         let sharePkg = try store.buildReviewSharePackage()
         XCTAssertTrue(sharePkg.smokeCheck.passed)
@@ -395,8 +396,12 @@ final class V201HardeningAndUXTests: XCTestCase {
         try lib.updateChapters(forPaperHash: book.paperHash, chapters: [
             BookChapter(id: "ch1", title: "第一章", startPage: 1, endPage: 1, orderIndex: 0)
         ])
-        let s = SessionStore(paperHash: book.paperHash, paperTitle: book.paperTitle, chapterId: "ch1", chapterTitle: "第一章")
-        _ = s.endSession(reason: .userSubmit)
+        let bookData = try XCTUnwrap(lib.loadPaperData(paperHash: book.paperHash))
+        let loadedBook = try XCTUnwrap(PDFStripRenderer.loadPaper(pdfData: bookData, title: book.paperTitle, paperHash: book.paperHash))
+        let s = SessionStore(paperHash: book.paperHash, paperTitle: book.paperTitle)
+        s.startFreshPaperSession(mode: .practice, timeLimitMs: nil, loaded: loadedBook, chapterId: "ch1", chapterTitle: "第一章")
+        _ = s.start()
+        _ = s.end(reason: .manual)
         try lib.saveSessionSnapshot(s.makeSnapshot())
 
         let snapshot = HubSyncService.buildSnapshot(
