@@ -302,7 +302,7 @@ public struct AIConfigEditorView: View {
     }
 
     private var apiDirectSettingsCard: some View {
-        VStack(alignment: .leading, spacing: 7) {
+        VStack(alignment: .leading, spacing: 5) {
             HStack {
                 Text("API 直连（独立运行）")
                     .font(.system(size: 13, weight: .semibold))
