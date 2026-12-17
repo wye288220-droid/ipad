@@ -48,7 +48,7 @@ public struct LiveDocsEditorCard: View {
     }
 
     public var body: some View {
-        VStack(alignment: .leading, spacing: 9) {
+        VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 8) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("外置活文档三件套（随时热更新 · 换 AI 秒接管）")
@@ -86,7 +86,7 @@ public struct LiveDocsEditorCard: View {
                         Text(kind.shortLabel)
                             .font(.system(size: 12, weight: isSelected ? .bold : .medium))
                             .frame(maxWidth: .infinity)
-                            .padding(.vertical, 7)
+                            .padding(.vertical, 5)
                             .foregroundColor(isSelected ? palette.activeFg : palette.textPrimary)
                             .background(isSelected ? palette.activeBg : palette.muted)
                             .cornerRadius(AppTheme.innerRadius)
@@ -104,7 +104,7 @@ public struct LiveDocsEditorCard: View {
                 .font(.system(size: 11.5, design: .monospaced))
                 .foregroundColor(palette.textPrimary)
                 .scrollContentBackground(.hidden)
-                .frame(height: 118)
+                .frame(height: 108)
                 .padding(7)
                 .background(palette.muted)
                 .cornerRadius(AppTheme.innerRadius)
@@ -172,7 +172,7 @@ public struct LiveDocsEditorCard: View {
                     .foregroundColor(Color(hex: "#15803D"))
             }
         }
-        .padding(11)
+        .padding(9)
         .background(palette.surface)
         .cornerRadius(AppTheme.outerRadius)
         .overlay(RoundedRectangle(cornerRadius: AppTheme.outerRadius).stroke(palette.border, lineWidth: 1))

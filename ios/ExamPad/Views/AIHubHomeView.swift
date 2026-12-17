@@ -44,13 +44,13 @@ public struct AIHubHomeView: View {
         VStack(spacing: 0) {
             headerRow
                 .padding(.horizontal, 20)
-                .padding(.top, 10)
-                .padding(.bottom, 8)
+                .padding(.top, 6)
+                .padding(.bottom, 6)
                 .background(palette.surface)
                 .overlay(Rectangle().frame(height: 1).foregroundColor(palette.border), alignment: .bottom)
 
             ScrollView {
-                VStack(alignment: .leading, spacing: 10) {
+                VStack(alignment: .leading, spacing: 8) {
                     LiveDocsEditorCard(liveDocs: LiveDocsStore.shared, memoryStore: memoryStore, palette: palette)
                     AIConfigEditorView(config: $config, palette: palette, sideBySideThreshold: 640)
                     crossAssistantHubCard
@@ -72,7 +72,7 @@ public struct AIHubHomeView: View {
                     }
                 }
                 .padding(.horizontal, 20)
-                .padding(.top, 10)
+                .padding(.top, 7)
                 .padding(.bottom, 22)
             }
         }
