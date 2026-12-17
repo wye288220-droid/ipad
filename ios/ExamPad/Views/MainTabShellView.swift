@@ -109,6 +109,7 @@ public struct MainTabShellView: View {
                                 themeSettings: themeSettings,
                                 answerKeyStore: answerKeyStore,
                                 spacedReviewStore: spacedReviewStore,
+                                memoryStore: memoryStore,
                                 onOpenPaper: { record, forceNew in
                                     if !forceNew && !record.chapters.isEmpty {
                                         chapterPickerPaper = record

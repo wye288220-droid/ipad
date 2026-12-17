@@ -18,6 +18,7 @@ public struct PapersHomeView: View {
     @ObservedObject public var themeSettings: ThemeSettings
     @ObservedObject public var answerKeyStore: AnswerKeyStore
     @ObservedObject public var spacedReviewStore: SpacedReviewStore
+    public let memoryStore: LearningMemoryStore?
 
     public let onOpenPaper: (_ record: PaperRecord, _ forceNewSession: Bool) -> Void
     public let onLoadBuiltInMockPaper: () -> Void
@@ -46,6 +47,7 @@ public struct PapersHomeView: View {
         themeSettings: ThemeSettings,
         answerKeyStore: AnswerKeyStore? = nil,
         spacedReviewStore: SpacedReviewStore? = nil,
+        memoryStore: LearningMemoryStore? = nil,
         onOpenPaper: @escaping (_ record: PaperRecord, _ forceNewSession: Bool) -> Void,
         onLoadBuiltInMockPaper: @escaping () -> Void,
         onLaunchSpacedRedo: ((_ items: [SpacedReviewItem]) -> Void)? = nil,
@@ -55,6 +57,7 @@ public struct PapersHomeView: View {
         self.themeSettings = themeSettings
         self.answerKeyStore = answerKeyStore ?? AnswerKeyStore()
         self.spacedReviewStore = spacedReviewStore ?? SpacedReviewStore()
+        self.memoryStore = memoryStore
         self.onOpenPaper = onOpenPaper
         self.onLoadBuiltInMockPaper = onLoadBuiltInMockPaper
         self.onLaunchSpacedRedo = onLaunchSpacedRedo
@@ -724,7 +727,7 @@ public struct PapersHomeView: View {
             try library.exportBackupArchive(
                 to: archiveURL,
                 liveDocsDirURL: LiveDocsStore.shared.directoryURL,
-                memoryDirURL: nil
+                memoryDirURL: memoryStore?.directoryURL
             )
             exportDocument = BinaryExportDocument(fileURL: archiveURL)
             exportFilename = "exampad_library_backup.zip"
@@ -744,10 +747,13 @@ public struct PapersHomeView: View {
             let summary = try library.importBackupFile(
                 at: url,
                 liveDocsDirURL: LiveDocsStore.shared.directoryURL,
-                memoryDirURL: nil
+                memoryDirURL: memoryStore?.directoryURL
             )
             if summary.liveDocsRestored > 0 {
                 LiveDocsStore.shared.reload()
+            }
+            if summary.memoryFilesRestored > 0 {
+                memoryStore?.reload()
             }
             let skipNote = summary.skippedNewerSessions > 0 ? "（跳过 \(summary.skippedNewerSessions) 个本地较新场次）" : ""
             feedbackBanner = "已恢复备份：新增试卷 \(summary.papersImported) 份，场次 \(summary.sessionsImported) 场\(skipNote)"
