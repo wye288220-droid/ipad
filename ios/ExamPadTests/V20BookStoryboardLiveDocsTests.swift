@@ -84,11 +84,9 @@ final class V20BookStoryboardLiveDocsTests: XCTestCase {
                 answerInputMode: "handwriting_ai",
                 startTs: nowMs - Int64(10 - i) * 100_000,
                 endTs: nowMs - Int64(10 - i) * 100_000 + 30_000,
-                timeLimitMs: nil,
                 paperHash: hash,
                 paperTitle: "行测母式大全.pdf",
                 layoutMap: [],
-                strokeStyles: [:],
                 chapterId: ch0.id,
                 chapterTitle: ch0.title
             )
@@ -106,11 +104,9 @@ final class V20BookStoryboardLiveDocsTests: XCTestCase {
             answerInputMode: "handwriting_ai",
             startTs: nowMs - 20_000,
             endTs: nowMs,
-            timeLimitMs: nil,
             paperHash: hash,
             paperTitle: "行测母式大全.pdf",
             layoutMap: [],
-            strokeStyles: [:],
             chapterId: ch1.id,
             chapterTitle: ch1.title
         )
@@ -183,7 +179,7 @@ final class V20BookStoryboardLiveDocsTests: XCTestCase {
             pageRange: 3...4
         ))
         XCTAssertEqual(chapterLoaded.slices.count, 2)
-        XCTAssertEqual(chapterLoaded.slices.map(\.pageIndex), [3, 4])
+        XCTAssertEqual(chapterLoaded.slices.map(\.block.pageIndex), [3, 4])
         XCTAssertEqual(chapterLoaded.paperHash, fullLoaded.paperHash)
         XCTAssertLessThan(chapterLoaded.totalCanvasHeight, fullLoaded.totalCanvasHeight)
     }
