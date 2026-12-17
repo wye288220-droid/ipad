@@ -87,6 +87,8 @@ jobs:
           set +e
           rm -rf /tmp/exampad_shots ../build/previews
           mkdir -p /tmp/exampad_shots ../build/previews
+          xcrun simctl shutdown "$SIM_ID" >/dev/null 2>&1 || true
+          sleep 2
           xcodebuild test \
             -project ExamPad.xcodeproj \
             -scheme ExamPad \
@@ -259,9 +261,12 @@ jobs:
               if p.exists():
                   txt = p.read_text(errors="replace")
                   lines = txt.splitlines()
-                  errs = [l for l in lines if re.search(r"error:|TEST FAILED|Test Case .* (passed|failed)|Executed \d+ test|BUILD (SUCCEEDED|FAILED)", l)]
+                  errs = [l for l in lines if re.search(r"error:|TEST FAILED|Test Case .* (passed|failed)|Executed \d+ test|BUILD (SUCCEEDED|FAILED)|Assertion|Failure|Timed out|unexpected exit|never began|Restarting|Could not launch", l, re.I)]
                   snippet = "\n".join(errs[-60:]) if errs else "\n".join(lines[-40:])
                   out.append(f"\n### {fname} (key lines)\n```text\n" + snippet[-4000:] + "\n```")
+                  if fname == "uitest.log" and os.environ.get("OUT_UI") != "success":
+                      tail_txt = "\n".join(lines[-80:])
+                      out.append(f"\n### uitest.log (tail)\n```text\n" + tail_txt[-3500:] + "\n```")
           pathlib.Path("build/report.md").write_text("\n".join(out), encoding="utf-8")
           PY
           gh issue create \
