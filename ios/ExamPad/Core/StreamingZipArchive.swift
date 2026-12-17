@@ -123,10 +123,16 @@ public enum StreamingZipWriter {
                 if let fileURL = entry.fileURL {
                     let inHandle = try FileHandle(forReadingFrom: fileURL)
                     defer { try? inHandle.close() }
-                    while true {
-                        let chunk = try inHandle.read(upToCount: resolvedChunk) ?? Data()
-                        if chunk.isEmpty { break }
-                        try outHandle.write(contentsOf: chunk)
+                    var shouldBreak = false
+                    while !shouldBreak {
+                        try autoreleasepool {
+                            let chunk = try inHandle.read(upToCount: resolvedChunk) ?? Data()
+                            if chunk.isEmpty {
+                                shouldBreak = true
+                                return
+                            }
+                            try outHandle.write(contentsOf: chunk)
+                        }
                     }
                 } else if let mem = entry.inMemoryData, !mem.isEmpty {
                     try outHandle.write(contentsOf: mem)
@@ -203,11 +209,17 @@ public enum StreamingZipWriter {
         defer { try? handle.close() }
         var crcSeed: UInt32 = 0xFFFF_FFFF
         var totalSize: UInt64 = 0
-        while true {
-            let chunk = try handle.read(upToCount: chunkSize) ?? Data()
-            if chunk.isEmpty { break }
-            crcSeed = ZipWriter.crc32Update(crcSeed, chunk: chunk)
-            totalSize += UInt64(chunk.count)
+        var shouldBreak = false
+        while !shouldBreak {
+            try autoreleasepool {
+                let chunk = try handle.read(upToCount: chunkSize) ?? Data()
+                if chunk.isEmpty {
+                    shouldBreak = true
+                    return
+                }
+                crcSeed = ZipWriter.crc32Update(crcSeed, chunk: chunk)
+                totalSize += UInt64(chunk.count)
+            }
         }
         return (ZipWriter.crc32Finalize(crcSeed), totalSize)
     }
@@ -371,15 +383,17 @@ public enum StreamingZipReader {
             var totalWritten: UInt64 = 0
 
             while remaining > 0 {
-                let toRead = Int(min(UInt64(resolvedChunk), remaining))
-                let chunk = try handle.read(upToCount: toRead) ?? Data()
-                if chunk.isEmpty {
-                    throw ZipArchiveError.invalidArchive("条目流被意外截断：\(rec.name)")
+                try autoreleasepool {
+                    let toRead = Int(min(UInt64(resolvedChunk), remaining))
+                    let chunk = try handle.read(upToCount: toRead) ?? Data()
+                    if chunk.isEmpty {
+                        throw ZipArchiveError.invalidArchive("条目流被意外截断：\(rec.name)")
+                    }
+                    try outHandle.write(contentsOf: chunk)
+                    crcSeed = ZipWriter.crc32Update(crcSeed, chunk: chunk)
+                    remaining -= UInt64(chunk.count)
+                    totalWritten += UInt64(chunk.count)
                 }
-                try outHandle.write(contentsOf: chunk)
-                crcSeed = ZipWriter.crc32Update(crcSeed, chunk: chunk)
-                remaining -= UInt64(chunk.count)
-                totalWritten += UInt64(chunk.count)
             }
             try outHandle.synchronize()
 

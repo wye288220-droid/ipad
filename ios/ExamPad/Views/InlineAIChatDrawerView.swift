@@ -471,10 +471,6 @@ public struct InlineAIChatDrawerView: View {
                 .disabled(isSending)
                 .accessibilityLabel("思路路径对照分析")
 
-                ForEach(quickPrompts, id: \.self) { q in
-                    quickPromptButton(for: q)
-                }
-
                 if let onShareReviewPDFToAIApp {
                     Button {
                         onShareReviewPDFToAIApp()
@@ -494,6 +490,10 @@ public struct InlineAIChatDrawerView: View {
                     }
                     .buttonStyle(.plain)
                     .accessibilityIdentifier("drawer_share_review_pdf_btn")
+                }
+
+                ForEach(quickPrompts, id: \.self) { q in
+                    quickPromptButton(for: q)
                 }
 
                 Button {
