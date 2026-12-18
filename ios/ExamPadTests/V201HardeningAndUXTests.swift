@@ -577,5 +577,75 @@ final class V201HardeningAndUXTests: XCTestCase {
         )
         XCTAssertEqual(combinedTransport.capturedRequests.count, 3)
         XCTAssertTrue(analysis.contains("已按文本完成解析"))
+
+        // 4. 验证自定义 URLSessionHTTPTransport 已解除 URLSession.shared 60 秒封顶，并验证 SSE 流式解析（含 reasoning_content -> content、中途断流保留已收内容）
+        let defaultTransport = URLSessionHTTPTransport()
+        XCTAssertGreaterThanOrEqual(defaultTransport.session.configuration.timeoutIntervalForRequest, 240)
+        XCTAssertGreaterThanOrEqual(defaultTransport.session.configuration.timeoutIntervalForResource, 600)
+
+        final class MockStreamTransport: StreamingHTTPTransport, @unchecked Sendable {
+            var streamHandler: ((URLRequest) throws -> HTTPStreamResult)?
+            private(set) var capturedRequests: [URLRequest] = []
+            func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+                fatalError("should route through sendStream when StreamingHTTPTransport is adopted")
+            }
+            func sendStream(_ request: URLRequest) async throws -> HTTPStreamResult {
+                capturedRequests.append(request)
+                return try streamHandler!(request)
+            }
+        }
+        final class DummyStore2: APIKeyStore, @unchecked Sendable {
+            func saveKey(_ key: String, for provider: AIAPIProvider) throws {}
+            func loadKey(for provider: AIAPIProvider) -> String? { nil }
+            func deleteKey(for provider: AIAPIProvider) throws {}
+            func hasKey(for provider: AIAPIProvider) -> Bool { false }
+            func saveGatewayToken(_ token: String) throws {}
+            func loadGatewayToken() -> String? { nil }
+            func deleteGatewayToken() throws {}
+            func hasGatewayToken() -> Bool { false }
+        }
+
+        let streamTransport = MockStreamTransport()
+        streamTransport.streamHandler = { req in
+            let body = try JSONSerialization.jsonObject(with: try XCTUnwrap(req.httpBody)) as! [String: Any]
+            XCTAssertEqual(body["stream"] as? Bool, true)
+            XCTAssertEqual(body["reasoning_effort"] as? String, "low")
+            let sseLines = [
+                #"data: {"choices":[{"delta":{"reasoning_content":"先检查连通"}}]}"#,
+                #"data: {"choices":[{"delta":{"content":"O"}}]}"#,
+                #"data: {"choices":[{"delta":{"content":"K"}}]}"#,
+                "data: [DONE]"
+            ]
+            let linesStream = AsyncThrowingStream<String, Error> { cont in
+                for l in sseLines { cont.yield(l) }
+                cont.finish()
+            }
+            let resp = HTTPURLResponse(url: req.url!, statusCode: 200, httpVersion: nil, headerFields: ["Content-Type": "text/event-stream"])!
+            return .lines(linesStream, resp)
+        }
+        let streamService = AIReviewService(transport: streamTransport, keyStore: DummyStore2())
+        let k3Cfg = AIReviewConfig(
+            preferredMode: .apiDirect,
+            apiProvider: .openAICompatible,
+            baseURL: "https://api.moonshot.cn/v1",
+            model: "kimi-k3"
+        )
+        let streamReply = try await streamService.testConnection(config: k3Cfg, apiKey: "sk-kimi-stream-1")
+        XCTAssertEqual(streamReply, "OK")
+
+        // 中途断流但已接收前缀正文时应保留已产出内容，不丢失 Token 成果
+        let partialTransport = MockStreamTransport()
+        partialTransport.streamHandler = { req in
+            let linesStream = AsyncThrowingStream<String, Error> { cont in
+                cont.yield(#"data: {"choices":[{"delta":{"content":"列式：现期 / (1 + r)"}}]}"#)
+                cont.finish(throwing: URLError(.networkConnectionLost))
+            }
+            let resp = HTTPURLResponse(url: req.url!, statusCode: 200, httpVersion: nil, headerFields: ["Content-Type": "text/event-stream"])!
+            return .lines(linesStream, resp)
+        }
+        let partialService = AIReviewService(transport: partialTransport, keyStore: DummyStore2())
+        let partialReply = try await partialService.analyzeWithAPI(config: k3Cfg, apiKey: "sk-kimi-stream-2", prompt: "讲解第1题", jpegImages: [])
+        XCTAssertTrue(partialReply.contains("列式：现期 / (1 + r)"))
+        XCTAssertTrue(partialReply.contains("流式传输在中途断开"))
     }
 }
