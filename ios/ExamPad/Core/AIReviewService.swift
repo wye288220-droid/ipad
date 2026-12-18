@@ -105,13 +105,24 @@ public final class AIReviewService: Sendable {
             || leaf.hasPrefix("gpt-5-")
     }
 
+    public static func isMoonshotK3Series(_ model: String) -> Bool {
+        let leaf = model.trimmingCharacters(in: .whitespacesAndNewlines)
+            .lowercased()
+            .split(separator: "/")
+            .last
+            .map(String.init) ?? ""
+        return leaf.hasPrefix("kimi-k3")
+    }
+
     public func buildMultiturnAPIRequest(
         config: AIReviewConfig,
         apiKey: String,
         messages: [[String: Any]],
         firstUserJpegImages: [Data],
-        timeoutSec: TimeInterval = 120,
-        includeTemperature: Bool = true
+        timeoutSec: TimeInterval = 240,
+        includeTemperature: Bool = true,
+        includeStream: Bool = false,
+        reasoningEffort: String? = nil
     ) throws -> URLRequest {
         let cleanKey = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !cleanKey.isEmpty else {
@@ -140,6 +151,12 @@ public final class AIReviewService: Sendable {
             ]
             if includeTemperature && !Self.shouldOmitTemperature(for: cleanModel) {
                 dict["temperature"] = 0.2
+            }
+            if includeStream {
+                dict["stream"] = true
+            }
+            if let effort = reasoningEffort, !effort.isEmpty {
+                dict["reasoning_effort"] = effort
             }
             bodyDict = dict
 
@@ -455,7 +472,8 @@ public final class AIReviewService: Sendable {
             apiKey: resolvedKey,
             messages: [["role": "user", "content": "连通性测试：请仅回复 OK"]],
             jpegImages: [],
-            timeoutSec: 30
+            timeoutSec: 60,
+            isConnectionTest: true
         )
     }
 
@@ -529,7 +547,7 @@ public final class AIReviewService: Sendable {
             apiKey: resolvedKey,
             messages: [["role": "user", "content": prompt]],
             jpegImages: jpegImages,
-            timeoutSec: 120
+            timeoutSec: 240
         )
     }
 
@@ -545,7 +563,7 @@ public final class AIReviewService: Sendable {
             token: resolvedToken,
             messages: [["role": "user", "content": prompt]],
             jpegImages: jpegImages,
-            timeoutSec: 120
+            timeoutSec: 240
         )
     }
 
@@ -596,7 +614,7 @@ public final class AIReviewService: Sendable {
                 token: resolvedToken,
                 messages: messages,
                 jpegImages: overlayImages,
-                timeoutSec: 120
+                timeoutSec: 240
             )
 
         case .apiDirect:
@@ -606,7 +624,7 @@ public final class AIReviewService: Sendable {
                 apiKey: resolvedKey,
                 messages: messages,
                 jpegImages: overlayImages,
-                timeoutSec: 120
+                timeoutSec: 240
             )
 
         case .subscriptionShare:
@@ -686,14 +704,99 @@ public final class AIReviewService: Sendable {
         return signals.contains { low.contains($0) }
     }
 
+    public static func formatAPITransportError(_ error: Error, secrets: [String]) -> String {
+        let masked = Self.redactSecrets(in: error.localizedDescription, secrets: secrets)
+        let nsErr = error as NSError
+        if (nsErr.domain == NSURLErrorDomain && nsErr.code == NSURLErrorTimedOut)
+            || masked.lowercased().contains("timed out") {
+            return "\(masked)（请求等待超时：若使用深度思考模型且含高分辨率图，建议保持前台亮屏或切换高速版如 kimi-k3.1-pro-highspeed）"
+        }
+        return masked
+    }
+
+    private struct SSEAccumulator {
+        var contentBuffer = ""
+        var reasoningBuffer = ""
+        var rawLines: [String] = []
+        var sawSSEDataPrefix = false
+        var streamErrorMessage: String?
+
+        mutating func consumeLine(_ line: String) {
+            let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
+            if trimmed.isEmpty { return }
+            if rawLines.count < 256 {
+                rawLines.append(line)
+            }
+            guard trimmed.hasPrefix("data:") else { return }
+            sawSSEDataPrefix = true
+            let payload = String(trimmed.dropFirst(5)).trimmingCharacters(in: .whitespacesAndNewlines)
+            if payload.isEmpty || payload == "[DONE]" { return }
+            guard let jsonData = payload.data(using: .utf8),
+                  let obj = try? JSONSerialization.jsonObject(with: jsonData) as? [String: Any] else {
+                return
+            }
+            if let errObj = obj["error"] as? [String: Any],
+               let msg = errObj["message"] as? String {
+                streamErrorMessage = msg
+                return
+            }
+            guard let choices = obj["choices"] as? [[String: Any]],
+                  let first = choices.first else {
+                return
+            }
+            if let delta = first["delta"] as? [String: Any] {
+                if let c = delta["content"] as? String {
+                    contentBuffer += c
+                } else if let parts = delta["content"] as? [[String: Any]] {
+                    for p in parts {
+                        if let t = p["text"] as? String { contentBuffer += t }
+                    }
+                }
+                if let r = delta["reasoning_content"] as? String {
+                    reasoningBuffer += r
+                }
+            } else if let msg = first["message"] as? [String: Any] {
+                if let c = msg["content"] as? String {
+                    contentBuffer += c
+                }
+                if let r = msg["reasoning_content"] as? String {
+                    reasoningBuffer += r
+                }
+            }
+        }
+
+        func resolveText(provider: AIAPIProvider, fallbackParser: (AIAPIProvider, Data) throws -> String) throws -> String {
+            let trimmedContent = contentBuffer.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmedContent.isEmpty {
+                return trimmedContent
+            }
+            let trimmedReasoning = reasoningBuffer.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmedReasoning.isEmpty {
+                return trimmedReasoning
+            }
+            if let streamErrorMessage, !streamErrorMessage.isEmpty {
+                throw AIReviewError.invalidResponse(streamErrorMessage)
+            }
+            if !sawSSEDataPrefix {
+                let rawJoined = rawLines.joined(separator: "\n")
+                if let rawData = rawJoined.data(using: .utf8) {
+                    return try fallbackParser(provider, rawData)
+                }
+            }
+            throw AIReviewError.invalidResponse("OpenAI 流式响应中缺少有效输出内容")
+        }
+    }
+
     private func sendSingleAPIAttempt(
         config: AIReviewConfig,
         apiKey: String,
         messages: [[String: Any]],
         jpegImages: [Data],
         timeoutSec: TimeInterval,
-        includeTemperature: Bool = true
-    ) async throws -> (statusCode: Int, data: Data) {
+        includeTemperature: Bool = true,
+        includeStream: Bool = false,
+        reasoningEffort: String? = nil
+    ) async throws -> HTTPStreamResult {
         do {
             let request = try buildMultiturnAPIRequest(
                 config: config,
@@ -701,15 +804,20 @@ public final class AIReviewService: Sendable {
                 messages: messages,
                 firstUserJpegImages: jpegImages,
                 timeoutSec: timeoutSec,
-                includeTemperature: includeTemperature
+                includeTemperature: includeTemperature,
+                includeStream: includeStream,
+                reasoningEffort: reasoningEffort
             )
-            let (data, http) = try await transport.send(request)
-            return (http.statusCode, data)
+            if includeStream, let streamingTransport = transport as? StreamingHTTPTransport {
+                return try await streamingTransport.sendStream(request)
+            } else {
+                let (data, http) = try await transport.send(request)
+                return .data(data, http)
+            }
         } catch let err as AIReviewError {
             throw sanitizeError(err, secret: apiKey)
         } catch {
-            let masked = Self.redactSecrets(in: error.localizedDescription, secrets: [apiKey])
-            throw AIReviewError.invalidResponse(masked)
+            throw AIReviewError.invalidResponse(Self.formatAPITransportError(error, secrets: [apiKey]))
         }
     }
 
@@ -718,26 +826,50 @@ public final class AIReviewService: Sendable {
         apiKey: String,
         messages: [[String: Any]],
         jpegImages: [Data],
-        timeoutSec: TimeInterval
+        timeoutSec: TimeInterval,
+        isConnectionTest: Bool = false
     ) async throws -> String {
+        let isOpenAICompat = (config.apiProvider == .deepseek || config.apiProvider == .openAICompatible)
         var includeTemperature = true
+        var includeStream = isOpenAICompat && (transport is StreamingHTTPTransport)
+        var reasoningEffort: String? = (isConnectionTest && Self.isMoonshotK3Series(config.model)) ? "low" : nil
         var activeImages = jpegImages
         var retriedWithoutTemperature = false
+        var retriedWithoutStream = false
+        var retriedWithoutEffort = false
         var usedTextFallback = false
 
         while true {
-            let attempt = try await sendSingleAPIAttempt(
+            let result = try await sendSingleAPIAttempt(
                 config: config,
                 apiKey: apiKey,
                 messages: messages,
                 jpegImages: activeImages,
                 timeoutSec: timeoutSec,
-                includeTemperature: includeTemperature
+                includeTemperature: includeTemperature,
+                includeStream: includeStream,
+                reasoningEffort: reasoningEffort
             )
 
-            if (200...299).contains(attempt.statusCode) {
+            switch result {
+            case .lines(let stream, _):
+                var acc = SSEAccumulator()
                 do {
-                    let parsed = try parseResponseText(provider: config.apiProvider, data: attempt.data)
+                    for try await line in stream {
+                        acc.consumeLine(line)
+                    }
+                } catch {
+                    let partial = acc.contentBuffer.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !partial.isEmpty {
+                        let prefix = usedTextFallback ? "（提示：当前模型暂不支持直接看图，已自动按完整题面文本与作答轨迹完成分析）\n\n" : ""
+                        return "\(prefix)\(partial)\n\n（注：流式传输在中途断开，以上为已实时接收到的内容）"
+                    }
+                    throw AIReviewError.invalidResponse(Self.formatAPITransportError(error, secrets: [apiKey]))
+                }
+                do {
+                    let parsed = try acc.resolveText(provider: config.apiProvider) { prov, rawData in
+                        try parseResponseText(provider: prov, data: rawData)
+                    }
                     if usedTextFallback {
                         return "（提示：当前模型暂不支持直接看图，已自动按完整题面文本与作答轨迹完成分析）\n\n\(parsed)"
                     }
@@ -745,31 +877,64 @@ public final class AIReviewService: Sendable {
                 } catch let err as AIReviewError {
                     throw sanitizeError(err, secret: apiKey)
                 }
+
+            case .data(let data, let http):
+                if (200...299).contains(http.statusCode) {
+                    do {
+                        let parsed = try parseResponseText(provider: config.apiProvider, data: data)
+                        if usedTextFallback {
+                            return "（提示：当前模型暂不支持直接看图，已自动按完整题面文本与作答轨迹完成分析）\n\n\(parsed)"
+                        }
+                        return parsed
+                    } catch let err as AIReviewError {
+                        throw sanitizeError(err, secret: apiKey)
+                    }
+                }
+
+                let rawErrText = Self.extractErrorDetail(from: data)
+                let lowErr = rawErrText.lowercased()
+
+                if isOpenAICompat,
+                   includeTemperature,
+                   !retriedWithoutTemperature,
+                   Self.isTemperatureUnsupportedError(statusCode: http.statusCode, errorText: rawErrText) {
+                    includeTemperature = false
+                    retriedWithoutTemperature = true
+                    continue
+                }
+
+                if isOpenAICompat,
+                   reasoningEffort != nil,
+                   !retriedWithoutEffort,
+                   (http.statusCode == 400 || http.statusCode == 422),
+                   lowErr.contains("reasoning_effort") {
+                    reasoningEffort = nil
+                    retriedWithoutEffort = true
+                    continue
+                }
+
+                if isOpenAICompat,
+                   includeStream,
+                   !retriedWithoutStream,
+                   (http.statusCode == 400 || http.statusCode == 422),
+                   lowErr.contains("stream") {
+                    includeStream = false
+                    retriedWithoutStream = true
+                    continue
+                }
+
+                if isOpenAICompat,
+                   !activeImages.isEmpty,
+                   !usedTextFallback,
+                   Self.isMultimodalUnsupportedError(statusCode: http.statusCode, errorText: rawErrText) {
+                    activeImages = []
+                    usedTextFallback = true
+                    continue
+                }
+
+                let masked = Self.redactSecrets(in: rawErrText, secrets: [apiKey])
+                throw AIReviewError.httpError(statusCode: http.statusCode, message: masked)
             }
-
-            let rawErrText = Self.extractErrorDetail(from: attempt.data)
-            let isOpenAICompat = (config.apiProvider == .deepseek || config.apiProvider == .openAICompatible)
-
-            if isOpenAICompat,
-               includeTemperature,
-               !retriedWithoutTemperature,
-               Self.isTemperatureUnsupportedError(statusCode: attempt.statusCode, errorText: rawErrText) {
-                includeTemperature = false
-                retriedWithoutTemperature = true
-                continue
-            }
-
-            if isOpenAICompat,
-               !activeImages.isEmpty,
-               !usedTextFallback,
-               Self.isMultimodalUnsupportedError(statusCode: attempt.statusCode, errorText: rawErrText) {
-                activeImages = []
-                usedTextFallback = true
-                continue
-            }
-
-            let masked = Self.redactSecrets(in: rawErrText, secrets: [apiKey])
-            throw AIReviewError.httpError(statusCode: attempt.statusCode, message: masked)
         }
     }
 

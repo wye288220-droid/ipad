@@ -464,19 +464,77 @@ public struct KeychainHelper: APIKeyStore, Sendable {
     }
 }
 
+public enum HTTPStreamResult: Sendable {
+    case data(Data, HTTPURLResponse)
+    case lines(AsyncThrowingStream<String, Error>, HTTPURLResponse)
+}
+
 public protocol HTTPTransport: Sendable {
     func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse)
 }
 
-public struct URLSessionHTTPTransport: HTTPTransport, Sendable {
-    public init() {}
+public protocol StreamingHTTPTransport: HTTPTransport {
+    func sendStream(_ request: URLRequest) async throws -> HTTPStreamResult
+}
+
+public struct URLSessionHTTPTransport: StreamingHTTPTransport, @unchecked Sendable {
+    public let session: URLSession
+
+    public init(
+        requestTimeoutSec: TimeInterval = 240,
+        resourceTimeoutSec: TimeInterval = 600
+    ) {
+        let cfg = URLSessionConfiguration.default
+        cfg.timeoutIntervalForRequest = requestTimeoutSec
+        cfg.timeoutIntervalForResource = resourceTimeoutSec
+        cfg.waitsForConnectivity = true
+        self.session = URLSession(configuration: cfg)
+    }
+
+    public init(session: URLSession) {
+        self.session = session
+    }
 
     public func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
-        let (data, response) = try await URLSession.shared.data(for: request)
+        let (data, response) = try await session.data(for: request)
         guard let http = response as? HTTPURLResponse else {
             throw AIReviewError.invalidResponse("非 HTTP 响应")
         }
         return (data, http)
+    }
+
+    public func sendStream(_ request: URLRequest) async throws -> HTTPStreamResult {
+        let (bytes, response) = try await session.bytes(for: request)
+        guard let http = response as? HTTPURLResponse else {
+            throw AIReviewError.invalidResponse("非 HTTP 响应")
+        }
+        let contentType = (http.value(forHTTPHeaderField: "Content-Type") ?? "").lowercased()
+        let isErrorStatus = !(200...299).contains(http.statusCode)
+        if isErrorStatus || contentType.contains("application/json") {
+            var data = Data()
+            for try await byte in bytes {
+                data.append(byte)
+                if data.count > 4 * 1024 * 1024 { break }
+            }
+            return .data(data, http)
+        }
+
+        let stream = AsyncThrowingStream<String, Error> { continuation in
+            let task = Task {
+                do {
+                    for try await line in bytes.lines {
+                        continuation.yield(line)
+                    }
+                    continuation.finish()
+                } catch {
+                    continuation.finish(throwing: error)
+                }
+            }
+            continuation.onTermination = { _ in
+                task.cancel()
+            }
+        }
+        return .lines(stream, http)
     }
 }
 
